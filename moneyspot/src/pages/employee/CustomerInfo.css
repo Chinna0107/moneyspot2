@@ -1,0 +1,86 @@
+.ci-doc-thumbs {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.ci-thumb {
+  width: 44px;
+  height: 30px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1.5px solid rgba(64,32,112,0.25);
+  cursor: pointer;
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+
+.ci-thumb:hover {
+  transform: scale(1.12);
+  box-shadow: 0 4px 12px rgba(64,32,112,0.3);
+}
+
+.ci-no-doc {
+  font-size: 10px;
+  color: #94a3b8;
+  font-style: italic;
+}
+
+/* Lightbox */
+.ci-lightbox {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.75);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  padding: 20px;
+}
+
+.ci-lightbox-box {
+  background: #fff;
+  border-radius: 14px;
+  overflow: hidden;
+  max-width: 680px;
+  width: 100%;
+  box-shadow: 0 24px 60px rgba(0,0,0,0.4);
+}
+
+.ci-lightbox-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 18px;
+  background: linear-gradient(135deg, #402070, #c02040);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.ci-lightbox-header button {
+  background: rgba(255,255,255,0.2);
+  border: none;
+  color: #fff;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.2s;
+}
+
+.ci-lightbox-header button:hover {
+  background: rgba(255,255,255,0.35);
+}
+
+.ci-lightbox-img {
+  width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
+  display: block;
+  background: #f8f8f8;
+}

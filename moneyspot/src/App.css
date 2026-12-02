@@ -1,0 +1,9 @@
+* { box-sizing: border-box; }
+
+main {
+  padding-top: 0;
+}
+
+@media (max-width: 768px) {
+  main { padding-top: 0; }
+}

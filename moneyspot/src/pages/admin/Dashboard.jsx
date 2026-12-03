@@ -17,41 +17,51 @@ function Skel({ w = '100%', h = 16 }) {
 }
 
 export default function AdminDashboard() {
-  const CACHE_KEY = 'admin_stats'
+  const user = getUserByRole('admin')
+  const CACHE_KEY = `admin_stats_${user?.id || 'anon'}`
   const [data, setData]       = useState(() => cacheGet(CACHE_KEY))
   const [loading, setLoading] = useState(!cacheGet(CACHE_KEY))
-  const user = getUserByRole('admin')
 
   // Performance Section States
-  const [perfData, setPerfData] = useState(null)
-  const [perfLoading, setPerfLoading] = useState(false)
   const [perfFilter, setPerfFilter] = useState('month') // today | month | custom
   const [perfCustomFrom, setPerfCustomFrom] = useState('')
   const [perfCustomTo, setPerfCustomTo] = useState('')
+  const perfCacheKey = `admin_perf_${user?.id || 'anon'}_${perfFilter}_${perfCustomFrom}_${perfCustomTo}`
+  const [perfData, setPerfData] = useState(() => cacheGet(perfCacheKey))
+  const [perfLoading, setPerfLoading] = useState(!cacheGet(perfCacheKey))
 
-  const loadPerf = useCallback(() => {
-    setPerfLoading(true)
+  const loadPerf = useCallback((force = false) => {
+    const cachedPerf = cacheGet(perfCacheKey)
+    if (!force && cachedPerf) {
+      setPerfData(cachedPerf)
+      setPerfLoading(false)
+    } else if (!cachedPerf) {
+      setPerfLoading(true)
+    }
     let qs = `from=${perfFilter}`
     if (perfFilter === 'custom') {
       qs = `from=${perfCustomFrom}&to=${perfCustomTo}`
     }
     api(`/dashboard/admin/performance?${qs}`, { headers: auth() })
-      .then(d => { setPerfData(d); setPerfLoading(false) })
+      .then(d => { cacheSet(perfCacheKey, d); setPerfData(d); setPerfLoading(false) })
       .catch(() => setPerfLoading(false))
-  }, [perfFilter, perfCustomFrom, perfCustomTo])
+  }, [perfCacheKey, perfFilter, perfCustomFrom, perfCustomTo])
 
   useEffect(() => { loadPerf() }, [loadPerf])
 
   const refetch = useCallback((force = false) => {
-    if (!force) {
-      const cached = cacheGet(CACHE_KEY)
-      if (cached) { setData(cached); setLoading(false); return }
+    const cached = cacheGet(CACHE_KEY)
+    if (!force && cached) {
+      setData(cached)
+      setLoading(false)
+    } else if (!cached) {
+      setLoading(true)
     }
-    setLoading(true)
     api('/dashboard/admin/stats', { headers: auth() })
       .then(d => { cacheSet(CACHE_KEY, d); setData(d); setLoading(false) })
       .catch(() => setLoading(false))
-  }, [])
+    if (force) loadPerf(true)
+  }, [CACHE_KEY, loadPerf])
 
   useEffect(() => { refetch() }, [refetch])
 

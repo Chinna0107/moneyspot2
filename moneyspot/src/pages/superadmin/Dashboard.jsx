@@ -3,7 +3,7 @@ import Sidebar from '../../components/superadmin/Sidebar'
 import { useDashboardStats } from '../../hooks/useSuperAdmin'
 import { getUserByRole, getTokenByRole } from '../../utils/tokenUtils'
 import { api } from '../../utils/api'
-import { cacheGet } from '../../utils/cache'
+import { cacheGet, cacheSet } from '../../utils/cache'
 import { SkeletonStats, SkeletonTable, SkeletonRows } from '../../components/superadmin/Skeleton'
 import {
   MdTrendingUp, MdAccountBalanceWallet, MdMonetizationOn,
@@ -59,29 +59,36 @@ export default function SuperAdminDashboard() {
   const { stats: data, loading, refetch: dashboardRefetch } = useDashboardStats()
   const user = getUserByRole('superadmin')
 
-  // Performance Section States
-  const [perfData, setPerfData] = useState(null)
-  const [perfLoading, setPerfLoading] = useState(false)
+  // Performance Section States (SWR cached)
   const [perfFilter, setPerfFilter] = useState('month') // today | month | custom
   const [perfCustomFrom, setPerfCustomFrom] = useState('')
   const [perfCustomTo, setPerfCustomTo] = useState('')
+  const perfCacheKey = `sa_perf_${user?.id || 'anon'}_${perfFilter}_${perfCustomFrom}_${perfCustomTo}`
+  const [perfData, setPerfData] = useState(() => cacheGet(perfCacheKey))
+  const [perfLoading, setPerfLoading] = useState(!cacheGet(perfCacheKey))
 
-  const loadPerf = useCallback(() => {
-    setPerfLoading(true)
+  const loadPerf = useCallback((force = false) => {
+    const cachedPerf = cacheGet(perfCacheKey)
+    if (!force && cachedPerf) {
+      setPerfData(cachedPerf)
+      setPerfLoading(false)
+    } else if (!cachedPerf) {
+      setPerfLoading(true)
+    }
     let qs = `from=${perfFilter}`
     if (perfFilter === 'custom') {
       qs = `from=${perfCustomFrom}&to=${perfCustomTo}`
     }
     api(`/dashboard/superadmin/performance?${qs}`, { headers: auth() })
-      .then(d => { setPerfData(d); setPerfLoading(false) })
+      .then(d => { cacheSet(perfCacheKey, d); setPerfData(d); setPerfLoading(false) })
       .catch(() => setPerfLoading(false))
-  }, [perfFilter, perfCustomFrom, perfCustomTo])
+  }, [perfCacheKey, perfFilter, perfCustomFrom, perfCustomTo])
 
   useEffect(() => { loadPerf() }, [loadPerf])
 
   const refetch = useCallback((force = false) => {
     dashboardRefetch(force)
-    loadPerf()
+    loadPerf(true)
   }, [dashboardRefetch, loadPerf])
   const d         = data           ?? {}
   const s         = d?.stats       ?? {}

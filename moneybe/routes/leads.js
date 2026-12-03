@@ -1,12 +1,14 @@
 const express                         = require('express')
 const pool                            = require('../db')
 const { authMiddleware, requireRole } = require('../middleware/auth')
+const { getIstDateBounds }            = require('../utils/dateBounds')
 const router                          = express.Router()
 
 // helper: get branch filter for current user
 const getBranchFilter = async (user) => {
   if (user.is_superadmin) return null  // sees all
   if (user.is_admin) {
+    if (user.branch !== undefined) return user.branch || null
     const r = await pool.query('SELECT branch FROM users WHERE id=$1', [user.id])
     return r.rows[0]?.branch || null
   }
@@ -17,8 +19,8 @@ const getBranchFilter = async (user) => {
 // MUST be before /:id
 router.get('/stats', authMiddleware, async (req, res) => {
   try {
-    const today  = new Date().toISOString().split('T')[0]
-    const params = []
+    const bounds = getIstDateBounds()
+    const params = [bounds.todayStart, bounds.tomorrowStart]
     let   where  = 'WHERE 1=1'
 
     if (req.user.is_employee && !req.user.is_admin && !req.user.is_superadmin) {
@@ -29,25 +31,25 @@ router.get('/stats', authMiddleware, async (req, res) => {
       if (branch) { params.push(branch); where += ` AND branch=$${params.length}` }
     }
 
-    const baseParams = [...params]
-    const todayParams = [...params, today]
-
-    const [todayR, approvedR, rejectedR, inprocessR, valueR, totalR] = await Promise.all([
-      pool.query(`SELECT COUNT(*) FROM leads ${where} AND DATE(created_at)=$${todayParams.length}`, todayParams),
-      pool.query(`SELECT COUNT(*) FROM leads ${where} AND status='approved'`,   baseParams),
-      pool.query(`SELECT COUNT(*) FROM leads ${where} AND status='rejected'`,   baseParams),
-      pool.query(`SELECT COUNT(*) FROM leads ${where} AND status='in_process'`, baseParams),
-      pool.query(`SELECT COALESCE(SUM(converted_value),0) AS val FROM leads ${where} AND status='approved'`, baseParams),
-      pool.query(`SELECT COUNT(*) FROM leads ${where}`, baseParams),
-    ])
-
+    const r = await pool.query(
+      `SELECT
+         COUNT(*) FILTER (WHERE created_at >= $1 AND created_at < $2) AS today,
+         COUNT(*) FILTER (WHERE status='approved') AS approved,
+         COUNT(*) FILTER (WHERE status='rejected') AS rejected,
+         COUNT(*) FILTER (WHERE status='in_process') AS in_process,
+         COALESCE(SUM(converted_value) FILTER (WHERE status='approved'), 0) AS value,
+         COUNT(*) AS total
+       FROM leads ${where}`,
+      params
+    )
+    const row = r.rows[0] || {}
     res.json({
-      today:      parseInt(todayR.rows[0].count),
-      approved:   parseInt(approvedR.rows[0].count),
-      rejected:   parseInt(rejectedR.rows[0].count),
-      in_process: parseInt(inprocessR.rows[0].count),
-      value:      parseFloat(valueR.rows[0].val),
-      total:      parseInt(totalR.rows[0].count),
+      today:      parseInt(row.today || 0),
+      approved:   parseInt(row.approved || 0),
+      rejected:   parseInt(row.rejected || 0),
+      in_process: parseInt(row.in_process || 0),
+      value:      parseFloat(row.value || 0),
+      total:      parseInt(row.total || 0),
     })
   } catch (err) { res.status(500).json({ error: err.message }) }
 })

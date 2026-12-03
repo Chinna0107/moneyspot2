@@ -6,44 +6,10 @@ const bcrypt                          = require('bcrypt')
 const ExcelJS                         = require('exceljs')
 const { jsPDF }                       = require('jspdf')
 require('jspdf-autotable')
+const { getIstDateBounds, getIstRangeBounds } = require('../utils/dateBounds')
 const router                          = express.Router()
 
 const CACHE_TTL = 120
-const IST_OFFSET_MS = 5.5 * 3600000
-
-const toUtcTimestampParam = (utcMs) => new Date(utcMs).toISOString().slice(0, 23)
-
-const getIstDateBounds = (nowMs = Date.now()) => {
-  const istNow = new Date(nowMs + IST_OFFSET_MS)
-  const y = istNow.getUTCFullYear()
-  const m = istNow.getUTCMonth()
-  const d = istNow.getUTCDate()
-  const dayOfWeek = istNow.getUTCDay() // 0=Sun..6=Sat
-
-  const today = istNow.toISOString().split('T')[0]
-  const yesterday = new Date(istNow.getTime() - 86400000).toISOString().split('T')[0]
-
-  const todayStartMs = Date.UTC(y, m, d) - IST_OFFSET_MS
-  const tomorrowStartMs = todayStartMs + 86400000
-  const yesterdayStartMs = todayStartMs - 86400000
-  const monthStartMs = Date.UTC(y, m, 1) - IST_OFFSET_MS
-  const weekOffsetDays = (dayOfWeek + 6) % 7 // Monday-based week
-  const weekStartMs = todayStartMs - weekOffsetDays * 86400000
-  const earliestMs = Math.min(monthStartMs, yesterdayStartMs, weekStartMs)
-
-  return {
-    today,
-    yesterday,
-    month: m + 1,
-    year: y,
-    todayStart: toUtcTimestampParam(todayStartMs),
-    tomorrowStart: toUtcTimestampParam(tomorrowStartMs),
-    yesterdayStart: toUtcTimestampParam(yesterdayStartMs),
-    monthStart: toUtcTimestampParam(monthStartMs),
-    weekStart: toUtcTimestampParam(weekStartMs),
-    earliestStart: toUtcTimestampParam(earliestMs),
-  }
-}
 
 // Ensure hot composite indexes exist for fast local PostgreSQL & Neon queries
 pool.query(`
@@ -51,10 +17,17 @@ pool.query(`
   CREATE INDEX IF NOT EXISTS idx_txn_customer_id ON transactions(customer_id);
   CREATE INDEX IF NOT EXISTS idx_customers_added_by_created ON customers(added_by, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_customers_branch ON customers(branch);
+  CREATE INDEX IF NOT EXISTS idx_customers_status_branch ON customers(status, branch, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_users_branch ON users(branch);
+  CREATE INDEX IF NOT EXISTS idx_users_role_flags ON users(is_employee, is_active, branch);
   CREATE INDEX IF NOT EXISTS idx_attendance_user_date ON attendance(user_id, date);
   CREATE INDEX IF NOT EXISTS idx_employee_targets_lookup ON employee_targets(user_id, year, month);
   CREATE INDEX IF NOT EXISTS idx_pending_payments_branch_created ON pending_payments(branch, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_customer_cards_customer_id ON customer_cards(customer_id);
+  CREATE INDEX IF NOT EXISTS idx_ledger_wallet_created ON ledger(wallet_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_ledger_branch_created ON ledger(branch, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_expenses_branch_date ON expenses(branch, date DESC);
+  CREATE INDEX IF NOT EXISTS idx_leads_emp_created ON leads(employee_id, created_at DESC);
 `).catch((err) => console.error('Dashboard index init note:', err.message))
 
 const cached = async (key, ttl, fn) => {
@@ -95,41 +68,54 @@ router.get('/branches', authMiddleware, requireRole('is_superadmin'), async (req
 // ── GET branches with real-time stats ────────────────────────
 router.get('/branches/stats', authMiddleware, requireRole('is_superadmin'), async (req, res) => {
   try {
-    const today      = new Date().toISOString().split('T')[0]
-    const monthStart = today.slice(0, 7) + '-01'
-    const data = await cached('dashboard:branches:stats', 60, async () => {
-      const [branchesR, txnTodayR, txnMonthR, valTodayR, valMonthR, profTodayR, profMonthR, custR, empR, attendR] = await Promise.all([
-        pool.query('SELECT * FROM branches ORDER BY name ASC'),
-        pool.query(`SELECT u.branch, COUNT(t.id) AS cnt FROM transactions t JOIN users u ON t.employee_id=u.id WHERE DATE(t.created_at + INTERVAL '5 hours 30 minutes')=$1 AND u.branch IS NOT NULL GROUP BY u.branch`, [today]),
-        pool.query(`SELECT u.branch, COUNT(t.id) AS cnt FROM transactions t JOIN users u ON t.employee_id=u.id WHERE t.created_at>=$1 AND u.branch IS NOT NULL GROUP BY u.branch`, [monthStart]),
-        pool.query(`SELECT u.branch, COALESCE(SUM(t.amount),0) AS val FROM transactions t JOIN users u ON t.employee_id=u.id WHERE DATE(t.created_at + INTERVAL '5 hours 30 minutes')=$1 AND u.branch IS NOT NULL GROUP BY u.branch`, [today]),
-        pool.query(`SELECT u.branch, COALESCE(SUM(t.amount),0) AS val FROM transactions t JOIN users u ON t.employee_id=u.id WHERE t.created_at>=$1 AND u.branch IS NOT NULL GROUP BY u.branch`, [monthStart]),
-        pool.query(`SELECT u.branch, COALESCE(SUM(t.profit),0) AS val FROM transactions t JOIN users u ON t.employee_id=u.id WHERE DATE(t.created_at + INTERVAL '5 hours 30 minutes')=$1 AND u.branch IS NOT NULL GROUP BY u.branch`, [today]),
-        pool.query(`SELECT u.branch, COALESCE(SUM(t.profit),0) AS val FROM transactions t JOIN users u ON t.employee_id=u.id WHERE t.created_at>=$1 AND u.branch IS NOT NULL GROUP BY u.branch`, [monthStart]),
+    const bounds = getIstDateBounds()
+    const data = await cached(`dashboard:branches:stats:${bounds.today}`, 60, async () => {
+      const [branchesR, txnByBranchR, custR, empR, attendR] = await Promise.all([
+        pool.query('SELECT id, name, city, manager, is_active FROM branches ORDER BY name ASC'),
+        pool.query(
+          `SELECT u.branch,
+                  COUNT(t.id) FILTER (WHERE t.created_at >= $1 AND t.created_at < $2) AS txn_today,
+                  COUNT(t.id) AS txn_month,
+                  COALESCE(SUM(t.amount) FILTER (WHERE t.created_at >= $1 AND t.created_at < $2), 0) AS val_today,
+                  COALESCE(SUM(t.amount), 0) AS val_month,
+                  COALESCE(SUM(t.profit) FILTER (WHERE t.created_at >= $1 AND t.created_at < $2), 0) AS prof_today,
+                  COALESCE(SUM(t.profit), 0) AS prof_month
+           FROM transactions t
+           JOIN users u ON t.employee_id = u.id
+           WHERE t.created_at >= $3 AND t.created_at < $2 AND u.branch IS NOT NULL
+           GROUP BY u.branch`,
+          [bounds.todayStart, bounds.tomorrowStart, bounds.monthStart]
+        ),
         pool.query(`SELECT u.branch, COUNT(c.id) AS cnt FROM customers c JOIN users u ON c.added_by=u.id WHERE u.branch IS NOT NULL GROUP BY u.branch`),
         pool.query(`SELECT branch, COUNT(*) AS cnt FROM users WHERE is_employee=TRUE AND is_active=TRUE AND branch IS NOT NULL GROUP BY branch`),
-        pool.query(`SELECT u.branch, COUNT(a.id) AS cnt FROM attendance a JOIN users u ON a.user_id=u.id WHERE a.date=$1 AND u.branch IS NOT NULL GROUP BY u.branch`, [today]),
+        pool.query(`SELECT u.branch, COUNT(a.id) AS cnt FROM attendance a JOIN users u ON a.user_id=u.id WHERE a.date=$1 AND u.branch IS NOT NULL GROUP BY u.branch`, [bounds.today]),
       ])
-      const byBranch = (rows, key = 'cnt') => {
-        const m = {}; rows.forEach(r => { m[r.branch] = parseFloat(r[key]) || 0 }); return m
+
+      const txnMap = {}
+      txnByBranchR.rows.forEach(r => { txnMap[r.branch] = r })
+      const byBranch = (rows) => {
+        const m = {}; rows.forEach(r => { m[r.branch] = parseFloat(r.cnt) || 0 }); return m
       }
-      const txnToday  = byBranch(txnTodayR.rows)
-      const txnMonth  = byBranch(txnMonthR.rows)
-      const valToday  = byBranch(valTodayR.rows, 'val')
-      const valMonth  = byBranch(valMonthR.rows, 'val')
-      const profToday = byBranch(profTodayR.rows, 'val')
-      const profMonth = byBranch(profMonthR.rows, 'val')
-      const custs     = byBranch(custR.rows)
-      const emps      = byBranch(empR.rows)
-      const attToday  = byBranch(attendR.rows)
-      const branches  = branchesR.rows.map(b => ({
-        id: b.id, name: b.name, city: b.city, manager: b.manager || '—', is_active: b.is_active,
-        txnToday: txnToday[b.name] || 0, txnMonth: txnMonth[b.name] || 0,
-        valToday: valToday[b.name] || 0, valMonth: valMonth[b.name] || 0,
-        profToday: profToday[b.name] || 0, profMonth: profMonth[b.name] || 0,
-        customers: custs[b.name] || 0, employees: emps[b.name] || 0, attendance: attToday[b.name] || 0,
-      })).sort((a, b) => b.txnToday - a.txnToday)
-      return { branches, today }
+      const custs    = byBranch(custR.rows)
+      const emps     = byBranch(empR.rows)
+      const attToday = byBranch(attendR.rows)
+
+      const branches = branchesR.rows.map(b => {
+        const t = txnMap[b.name] || {}
+        return {
+          id: b.id, name: b.name, city: b.city, manager: b.manager || '—', is_active: b.is_active,
+          txnToday:  parseInt(t.txn_today || 0),
+          txnMonth:  parseInt(t.txn_month || 0),
+          valToday:  parseFloat(t.val_today || 0),
+          valMonth:  parseFloat(t.val_month || 0),
+          profToday: parseFloat(t.prof_today || 0),
+          profMonth: parseFloat(t.prof_month || 0),
+          customers: custs[b.name] || 0,
+          employees: emps[b.name] || 0,
+          attendance: attToday[b.name] || 0,
+        }
+      }).sort((a, b) => b.txnToday - a.txnToday)
+      return { branches, today: bounds.today }
     })
     res.json(data)
   } catch (err) { res.status(500).json({ error: err.message }) }
@@ -203,86 +189,92 @@ router.get('/superadmin', authMiddleware, requireRole('is_superadmin'), async (r
 // ── SUPERADMIN full dashboard stats ──────────────────────────
 router.get('/superadmin/stats', authMiddleware, requireRole('is_superadmin'), async (req, res) => {
   try {
-    const today = new Date().toISOString().split('T')[0]
-    const monthStart = today.slice(0, 7) + '-01'
+    const bounds = getIstDateBounds()
 
-    const [
-      usersR, employeesR, adminsR, activeR,
-      txnTodayR, txnMonthR,
-      valueTodayR, valueMonthR,
-      profitTodayR, profitMonthR,
-      platformR, employeePerfR,
-      branchPerfR, attendanceTodayR,
-    ] = await Promise.all([
-      pool.query('SELECT COUNT(*) FROM users'),
-      pool.query('SELECT COUNT(*) FROM users WHERE is_employee=TRUE'),
-      pool.query('SELECT COUNT(*) FROM users WHERE is_admin=TRUE AND is_superadmin=FALSE'),
-      pool.query('SELECT COUNT(*) FROM users WHERE is_active=TRUE'),
+    const data = await cached(`dashboard:superadmin:stats:${bounds.today}`, 30, async () => {
+      const [userCountsR, txnAggR, platformR, employeePerfR, branchPerfR, attendanceTodayR] = await Promise.all([
+        pool.query(`
+          SELECT
+            COUNT(*) AS total_users,
+            COUNT(*) FILTER (WHERE is_employee=TRUE) AS total_employees,
+            COUNT(*) FILTER (WHERE is_admin=TRUE AND is_superadmin=FALSE) AS total_admins,
+            COUNT(*) FILTER (WHERE is_active=TRUE) AS active_users
+          FROM users`),
 
-      pool.query(`SELECT COUNT(*) FROM transactions WHERE DATE(created_at + INTERVAL '5 hours 30 minutes')=$1`, [today]),
-      pool.query(`SELECT COUNT(*) FROM transactions WHERE created_at >= $1`, [monthStart]),
+        pool.query(`
+          SELECT
+            COUNT(*) FILTER (WHERE created_at >= $1 AND created_at < $2) AS txn_today,
+            COUNT(*) AS txn_month,
+            COALESCE(SUM(amount) FILTER (WHERE created_at >= $1 AND created_at < $2), 0) AS val_today,
+            COALESCE(SUM(amount), 0) AS val_month,
+            COALESCE(SUM(profit) FILTER (WHERE created_at >= $1 AND created_at < $2), 0) AS prof_today,
+            COALESCE(SUM(profit), 0) AS prof_month
+          FROM transactions
+          WHERE created_at >= $3 AND created_at < $2`, [bounds.todayStart, bounds.tomorrowStart, bounds.monthStart]),
 
-      pool.query(`SELECT COALESCE(SUM(amount),0) AS val FROM transactions WHERE DATE(created_at + INTERVAL '5 hours 30 minutes')=$1`, [today]),
-      pool.query(`SELECT COALESCE(SUM(amount),0) AS val FROM transactions WHERE created_at >= $1`, [monthStart]),
+        pool.query(`
+          SELECT platform, COUNT(*) AS txn, COALESCE(SUM(amount),0) AS value
+          FROM transactions
+          WHERE platform IS NOT NULL AND created_at >= $1 AND created_at < $2
+          GROUP BY platform ORDER BY txn DESC LIMIT 6`, [bounds.todayStart, bounds.tomorrowStart]),
 
-      pool.query(`SELECT COALESCE(SUM(profit),0) AS val FROM transactions WHERE DATE(created_at + INTERVAL '5 hours 30 minutes')=$1`, [today]),
-      pool.query(`SELECT COALESCE(SUM(profit),0) AS val FROM transactions WHERE created_at >= $1`, [monthStart]),
+        pool.query(`
+          SELECT u.id, u.name, u.branch, COUNT(t.id) AS txn, COALESCE(SUM(t.amount),0) AS value
+          FROM users u
+          LEFT JOIN transactions t ON t.employee_id=u.id AND t.created_at >= $1 AND t.created_at < $2
+          WHERE u.is_employee=TRUE
+          GROUP BY u.id, u.name, u.branch ORDER BY txn DESC LIMIT 5`, [bounds.todayStart, bounds.tomorrowStart]),
 
-      pool.query(`
-        SELECT platform, COUNT(*) AS txn, COALESCE(SUM(amount),0) AS value
-        FROM transactions WHERE platform IS NOT NULL AND DATE(created_at + INTERVAL '5 hours 30 minutes')=$1
-        GROUP BY platform ORDER BY txn DESC LIMIT 6`, [today]),
+        pool.query(`
+          SELECT u.branch, COUNT(t.id) AS txn, COALESCE(SUM(t.amount),0) AS value
+          FROM users u
+          LEFT JOIN transactions t ON t.employee_id=u.id AND t.created_at >= $1 AND t.created_at < $2
+          WHERE u.is_employee=TRUE AND u.branch IS NOT NULL
+          GROUP BY u.branch ORDER BY txn DESC`, [bounds.todayStart, bounds.tomorrowStart]),
 
-      pool.query(`
-        SELECT u.id, u.name, u.branch, COUNT(t.id) AS txn, COALESCE(SUM(t.amount),0) AS value
-        FROM users u LEFT JOIN transactions t ON t.employee_id=u.id AND DATE(t.created_at + INTERVAL '5 hours 30 minutes')=$1
-        WHERE u.is_employee=TRUE
-        GROUP BY u.id, u.name, u.branch ORDER BY txn DESC LIMIT 5`, [today]),
+        pool.query(`
+          SELECT a.id, u.name AS employee_name, u.branch, a.check_in, a.check_out, a.status, a.minutes
+          FROM attendance a JOIN users u ON a.user_id=u.id
+          WHERE a.date=$1 ORDER BY a.check_in ASC`, [bounds.today]),
+      ])
 
-      pool.query(`
-        SELECT u.branch, COUNT(t.id) AS txn, COALESCE(SUM(t.amount),0) AS value
-        FROM users u LEFT JOIN transactions t ON t.employee_id=u.id AND DATE(t.created_at + INTERVAL '5 hours 30 minutes')=$1
-        WHERE u.is_employee=TRUE AND u.branch IS NOT NULL
-        GROUP BY u.branch ORDER BY txn DESC`, [today]),
+      const uc = userCountsR.rows[0] || {}
+      const ta = txnAggR.rows[0] || {}
+      const maxTxn = Math.max(1, ...platformR.rows.map(p => parseInt(p.txn)))
 
-      pool.query(`
-        SELECT a.id, u.name AS employee_name, u.branch, a.check_in, a.check_out, a.status, a.minutes
-        FROM attendance a JOIN users u ON a.user_id=u.id
-        WHERE a.date=$1 ORDER BY a.check_in ASC`, [today]),
-    ])
-
-    const maxTxn = Math.max(1, ...platformR.rows.map(p => parseInt(p.txn)))
-
-    res.json({
-      stats: {
-        totalUsers:     parseInt(usersR.rows[0].count),
-        totalEmployees: parseInt(employeesR.rows[0].count),
-        totalAdmins:    parseInt(adminsR.rows[0].count),
-        activeUsers:    parseInt(activeR.rows[0].count),
-        txnToday:       parseInt(txnTodayR.rows[0].count),
-        txnMonth:       parseInt(txnMonthR.rows[0].count),
-        valueToday:     parseFloat(valueTodayR.rows[0].val),
-        valueMonth:     parseFloat(valueMonthR.rows[0].val),
-        profitToday:    parseFloat(profitTodayR.rows[0].val),
-        profitMonth:    parseFloat(profitMonthR.rows[0].val),
-      },
-      platforms: platformR.rows.map(p => ({
-        name: p.platform,
-        txn:  parseInt(p.txn),
-        value: parseFloat(p.value),
-        pct:  Math.round(parseInt(p.txn) / maxTxn * 100),
-      })),
-      employees: employeePerfR.rows.map((e, i) => ({
-        id: e.id, name: e.name, branch: e.branch || '—',
-        txn: parseInt(e.txn), value: parseFloat(e.value),
-        badge: i === 0 ? '🏆' : i === 1 ? '⭐' : '',
-      })),
-      branches: branchPerfR.rows.map((b, i) => ({
-        name: b.branch, txn: parseInt(b.txn), value: parseFloat(b.value),
-        status: i === 0 ? 'top' : 'good',
-      })),
-      attendance: attendanceTodayR.rows,
+      return {
+        stats: {
+          totalUsers:     parseInt(uc.total_users || 0),
+          totalEmployees: parseInt(uc.total_employees || 0),
+          totalAdmins:    parseInt(uc.total_admins || 0),
+          activeUsers:    parseInt(uc.active_users || 0),
+          txnToday:       parseInt(ta.txn_today || 0),
+          txnMonth:       parseInt(ta.txn_month || 0),
+          valueToday:     parseFloat(ta.val_today || 0),
+          valueMonth:     parseFloat(ta.val_month || 0),
+          profitToday:    parseFloat(ta.prof_today || 0),
+          profitMonth:    parseFloat(ta.prof_month || 0),
+        },
+        platforms: platformR.rows.map(p => ({
+          name: p.platform,
+          txn:  parseInt(p.txn),
+          value: parseFloat(p.value),
+          pct:  Math.round(parseInt(p.txn) / maxTxn * 100),
+        })),
+        employees: employeePerfR.rows.map((e, i) => ({
+          id: e.id, name: e.name, branch: e.branch || '—',
+          txn: parseInt(e.txn), value: parseFloat(e.value),
+          badge: i === 0 ? '🏆' : i === 1 ? '⭐' : '',
+        })),
+        branches: branchPerfR.rows.map((b, i) => ({
+          name: b.branch, txn: parseInt(b.txn), value: parseFloat(b.value),
+          status: i === 0 ? 'top' : 'good',
+        })),
+        attendance: attendanceTodayR.rows,
+      }
     })
+
+    res.json(data)
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
@@ -719,80 +711,83 @@ router.post('/attendance/mark', authMiddleware, requireRole('is_employee'), asyn
 router.get('/insights', authMiddleware, requireRole('is_superadmin'), async (req, res) => {
   try {
     const { period = 'today' } = req.query
-    const today = new Date().toISOString().split('T')[0]
-    const weekAgo  = new Date(Date.now() - 7  * 86400000).toISOString().split('T')[0]
-    const monthAgo = new Date(Date.now() - 30 * 86400000).toISOString().split('T')[0]
-    const from = period === 'week' ? weekAgo : period === 'month' ? monthAgo : today
-    const dateFilter = period === 'today'
-      ? `DATE(t.created_at + INTERVAL '5 hours 30 minutes') = '${today}'`
-      : `DATE(t.created_at + INTERVAL '5 hours 30 minutes') >= '${from}'`
+    const bounds = getIstDateBounds()
+    const rangeStart = period === 'week' ? bounds.weekAgoStart : period === 'month' ? bounds.monthAgoStart : bounds.todayStart
+    const rangeEnd   = bounds.tomorrowStart
 
-    const [branchR, platformR, employeeR] = await Promise.all([
-      pool.query(`
-        SELECT u.branch AS name,
-          COUNT(t.id) AS txn,
-          COALESCE(SUM(t.amount),0) AS value
-        FROM users u LEFT JOIN transactions t ON t.employee_id=u.id AND ${dateFilter}
-        WHERE u.is_employee=TRUE AND u.branch IS NOT NULL
-        GROUP BY u.branch ORDER BY txn DESC`),
-      pool.query(`
-        SELECT platform AS name, COUNT(*) AS txn, COALESCE(SUM(amount),0) AS value
-        FROM transactions WHERE platform IS NOT NULL AND ${dateFilter.replace('t.','')}
-        GROUP BY platform ORDER BY txn DESC`),
-      pool.query(`
-        SELECT u.id, u.name, u.branch,
-          COUNT(t.id) AS txn, COALESCE(SUM(t.amount),0) AS value
-        FROM users u LEFT JOIN transactions t ON t.employee_id=u.id AND ${dateFilter}
-        WHERE u.is_employee=TRUE
-        GROUP BY u.id, u.name, u.branch ORDER BY txn DESC LIMIT 10`),
-    ])
+    const data = await cached(`dashboard:insights:${period}:${bounds.today}`, 30, async () => {
+      const [branchR, platformR, employeeR] = await Promise.all([
+        pool.query(`
+          SELECT u.branch AS name,
+            COUNT(t.id) AS txn,
+            COALESCE(SUM(t.amount),0) AS value
+          FROM users u LEFT JOIN transactions t ON t.employee_id=u.id AND t.created_at >= $1 AND t.created_at < $2
+          WHERE u.is_employee=TRUE AND u.branch IS NOT NULL
+          GROUP BY u.branch ORDER BY txn DESC`, [rangeStart, rangeEnd]),
+        pool.query(`
+          SELECT platform AS name, COUNT(*) AS txn, COALESCE(SUM(amount),0) AS value
+          FROM transactions
+          WHERE platform IS NOT NULL AND created_at >= $1 AND created_at < $2
+          GROUP BY platform ORDER BY txn DESC`, [rangeStart, rangeEnd]),
+        pool.query(`
+          SELECT u.id, u.name, u.branch,
+            COUNT(t.id) AS txn, COALESCE(SUM(t.amount),0) AS value
+          FROM users u LEFT JOIN transactions t ON t.employee_id=u.id AND t.created_at >= $1 AND t.created_at < $2
+          WHERE u.is_employee=TRUE
+          GROUP BY u.id, u.name, u.branch ORDER BY txn DESC LIMIT 10`, [rangeStart, rangeEnd]),
+      ])
 
-    const maxTxnP = Math.max(1, ...platformR.rows.map(p => parseInt(p.txn)))
-    const maxTxnE = Math.max(1, ...employeeR.rows.map(e => parseInt(e.txn)))
+      const maxTxnP = Math.max(1, ...platformR.rows.map(p => parseInt(p.txn)))
+      const maxTxnE = Math.max(1, ...employeeR.rows.map(e => parseInt(e.txn)))
 
-    res.json({
-      branches:  branchR.rows.map((b, i) => ({ ...b, txn: parseInt(b.txn), value: parseFloat(b.value), medal: i === 0 ? '🥇' : i === 1 ? '🥈' : '🥉' })),
-      platforms: platformR.rows.map(p => ({ ...p, txn: parseInt(p.txn), value: parseFloat(p.value), pct: Math.round(parseInt(p.txn) / maxTxnP * 100) })),
-      employees: employeeR.rows.map((e, i) => ({ ...e, txn: parseInt(e.txn), value: parseFloat(e.value), pct: Math.round(parseInt(e.txn) / maxTxnE * 100), badge: i === 0 ? '🏆' : i === 1 ? '⭐' : '' })),
+      return {
+        branches:  branchR.rows.map((b, i) => ({ ...b, txn: parseInt(b.txn), value: parseFloat(b.value), medal: i === 0 ? '🥇' : i === 1 ? '🥈' : '🥉' })),
+        platforms: platformR.rows.map(p => ({ ...p, txn: parseInt(p.txn), value: parseFloat(p.value), pct: Math.round(parseInt(p.txn) / maxTxnP * 100) })),
+        employees: employeeR.rows.map((e, i) => ({ ...e, txn: parseInt(e.txn), value: parseFloat(e.value), pct: Math.round(parseInt(e.txn) / maxTxnE * 100), badge: i === 0 ? '🏆' : i === 1 ? '⭐' : '' })),
+      }
     })
+    res.json(data)
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
 // ── Tracking: branch+employee vs target, alerts ───────────────
 router.get('/tracking', authMiddleware, requireRole('is_superadmin'), async (req, res) => {
   try {
-    const today = new Date().toISOString().split('T')[0]
-    const [branchR, employeeR, lateR] = await Promise.all([
-      pool.query(`
-        SELECT u.branch AS name, COUNT(t.id) AS txn, COALESCE(SUM(t.amount),0) AS value
-        FROM users u LEFT JOIN transactions t ON t.employee_id=u.id AND DATE(t.created_at + INTERVAL '5 hours 30 minutes')=$1
-        WHERE u.is_employee=TRUE AND u.branch IS NOT NULL
-        GROUP BY u.branch ORDER BY txn DESC`, [today]),
-      pool.query(`
-        SELECT u.id, u.name, u.branch, COUNT(t.id) AS txn, COALESCE(SUM(t.amount),0) AS value
-        FROM users u LEFT JOIN transactions t ON t.employee_id=u.id AND DATE(t.created_at + INTERVAL '5 hours 30 minutes')=$1
-        WHERE u.is_employee=TRUE
-        GROUP BY u.id, u.name, u.branch ORDER BY txn DESC`, [today]),
-      pool.query(`
-        SELECT u.name, u.branch, a.check_in
-        FROM attendance a JOIN users u ON a.user_id=u.id
-        WHERE a.date=$1 AND a.check_in > '09:15'`, [today]),
-    ])
+    const bounds = getIstDateBounds()
+    const data = await cached(`dashboard:tracking:${bounds.today}`, 30, async () => {
+      const [branchR, employeeR, lateR] = await Promise.all([
+        pool.query(`
+          SELECT u.branch AS name, COUNT(t.id) AS txn, COALESCE(SUM(t.amount),0) AS value
+          FROM users u LEFT JOIN transactions t ON t.employee_id=u.id AND t.created_at >= $1 AND t.created_at < $2
+          WHERE u.is_employee=TRUE AND u.branch IS NOT NULL
+          GROUP BY u.branch ORDER BY txn DESC`, [bounds.todayStart, bounds.tomorrowStart]),
+        pool.query(`
+          SELECT u.id, u.name, u.branch, COUNT(t.id) AS txn, COALESCE(SUM(t.amount),0) AS value
+          FROM users u LEFT JOIN transactions t ON t.employee_id=u.id AND t.created_at >= $1 AND t.created_at < $2
+          WHERE u.is_employee=TRUE
+          GROUP BY u.id, u.name, u.branch ORDER BY txn DESC`, [bounds.todayStart, bounds.tomorrowStart]),
+        pool.query(`
+          SELECT u.name, u.branch, a.check_in
+          FROM attendance a JOIN users u ON a.user_id=u.id
+          WHERE a.date=$1 AND a.check_in > '09:15'`, [bounds.today]),
+      ])
 
-    const TARGET_BRANCH = 50
-    const TARGET_EMP    = 25
+      const TARGET_BRANCH = 50
+      const TARGET_EMP    = 25
 
-    const branches  = branchR.rows.map((b, i) => ({ name: b.name, txn: parseInt(b.txn), value: parseFloat(b.value), target: TARGET_BRANCH, pct: Math.min(100, Math.round(parseInt(b.txn) / TARGET_BRANCH * 100)), status: i === 0 ? 'top' : 'good' }))
-    const employees = employeeR.rows.map(e => ({ id: e.id, name: e.name, branch: e.branch || '—', txn: parseInt(e.txn), value: parseFloat(e.value), target: TARGET_EMP, pct: Math.min(100, Math.round(parseInt(e.txn) / TARGET_EMP * 100)) }))
+      const branches  = branchR.rows.map((b, i) => ({ name: b.name, txn: parseInt(b.txn), value: parseFloat(b.value), target: TARGET_BRANCH, pct: Math.min(100, Math.round(parseInt(b.txn) / TARGET_BRANCH * 100)), status: i === 0 ? 'top' : 'good' }))
+      const employees = employeeR.rows.map(e => ({ id: e.id, name: e.name, branch: e.branch || '—', txn: parseInt(e.txn), value: parseFloat(e.value), target: TARGET_EMP, pct: Math.min(100, Math.round(parseInt(e.txn) / TARGET_EMP * 100)) }))
 
-    const alerts = [
-      ...employees.filter(e => e.txn === 0).map(e => ({ type: 'error', msg: `${e.name} — No transactions today`, branch: e.branch })),
-      ...employees.filter(e => e.txn > 0 && e.pct < 50).map(e => ({ type: 'warn', msg: `${e.name} — Only ${e.txn} txn (${e.pct}% of target)`, branch: e.branch })),
-      ...lateR.rows.map(l => ({ type: 'warn', msg: `${l.name} — Late check-in at ${l.check_in}`, branch: l.branch || '—' })),
-      ...branches.filter(b => b.txn === 0).map(b => ({ type: 'error', msg: `${b.name} branch — No transactions today`, branch: b.name })),
-    ]
+      const alerts = [
+        ...employees.filter(e => e.txn === 0).map(e => ({ type: 'error', msg: `${e.name} — No transactions today`, branch: e.branch })),
+        ...employees.filter(e => e.txn > 0 && e.pct < 50).map(e => ({ type: 'warn', msg: `${e.name} — Only ${e.txn} txn (${e.pct}% of target)`, branch: e.branch })),
+        ...lateR.rows.map(l => ({ type: 'warn', msg: `${l.name} — Late check-in at ${l.check_in}`, branch: l.branch || '—' })),
+        ...branches.filter(b => b.txn === 0).map(b => ({ type: 'error', msg: `${b.name} branch — No transactions today`, branch: b.name })),
+      ]
 
-    res.json({ branches, employees, alerts, topBranch: branches[0] || null, topEmployee: employees[0] || null })
+      return { branches, employees, alerts, topBranch: branches[0] || null, topEmployee: employees[0] || null }
+    })
+    res.json(data)
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
@@ -800,31 +795,29 @@ router.get('/tracking', authMiddleware, requireRole('is_superadmin'), async (req
 router.get('/finance', authMiddleware, requireRole('is_admin', 'is_superadmin'), async (req, res) => {
   try {
     const { from, to, branch } = req.query
-    const today      = new Date().toISOString().split('T')[0]
-    const monthStart = today.slice(0, 7) + '-01'
-    const dateFrom   = from || monthStart
-    const dateTo     = to   || today
+    const bounds   = getIstDateBounds()
+    const dateFrom = from || bounds.monthStartDate
+    const dateTo   = to   || bounds.today
+    const range    = getIstRangeBounds(dateFrom, dateTo)
 
-    // branch filter — admin sees only their branch, superadmin sees all or filtered
-    let branchFilter = ''
-    const ledgerParams  = [dateFrom, dateTo]
-    const expenseParams = [dateFrom, dateTo]
-
+    let effectiveBranch = null
     if (req.user.is_admin && !req.user.is_superadmin) {
-      const br = await pool.query('SELECT branch FROM users WHERE id=$1', [req.user.id])
-      const b  = br.rows[0]?.branch
-      if (b) {
-        ledgerParams.push(b)
-        branchFilter = ` AND u.branch=$${ledgerParams.length}`
-        expenseParams.push(b)
-      }
+      effectiveBranch = req.user.branch || null
     } else if (branch) {
-      ledgerParams.push(branch)
-      branchFilter = ` AND u.branch=$${ledgerParams.length}`
-      expenseParams.push(branch)
+      effectiveBranch = branch
     }
 
-    const expBranchFilter = expenseParams.length > 2 ? ` AND branch=$${expenseParams.length}` : ''
+    const txnParams     = [range.start, range.endExclusive]
+    const expenseParams = [dateFrom, dateTo]
+    let branchFilter    = ''
+    let expBranchFilter = ''
+
+    if (effectiveBranch) {
+      txnParams.push(effectiveBranch)
+      branchFilter = ` AND u.branch=$${txnParams.length}`
+      expenseParams.push(effectiveBranch)
+      expBranchFilter = ` AND branch=$${expenseParams.length}`
+    }
 
     const [ledgerR, expensesR, expSummaryR, serviceR, monthlyR] = await Promise.all([
       pool.query(`
@@ -834,9 +827,9 @@ router.get('/finance', authMiddleware, requireRole('is_admin', 'is_superadmin'),
           COALESCE(SUM(t.profit),0) AS profit,
           COALESCE(SUM(t.charges_amount),0) AS charges
         FROM users u LEFT JOIN transactions t
-          ON t.employee_id=u.id AND DATE(t.created_at + INTERVAL '5 hours 30 minutes') BETWEEN $1 AND $2
+          ON t.employee_id=u.id AND t.created_at >= $1 AND t.created_at < $2
         WHERE u.is_employee=TRUE AND u.branch IS NOT NULL${branchFilter}
-        GROUP BY u.branch ORDER BY cash_in DESC`, ledgerParams),
+        GROUP BY u.branch ORDER BY cash_in DESC`, txnParams),
 
       pool.query(`SELECT * FROM expenses WHERE date BETWEEN $1 AND $2${expBranchFilter} ORDER BY date DESC LIMIT 200`, expenseParams),
 
@@ -852,8 +845,8 @@ router.get('/finance', authMiddleware, requireRole('is_admin', 'is_superadmin'),
           COALESCE(SUM(t.profit),0) AS profit
         FROM transactions t
         JOIN users u ON t.employee_id=u.id
-        WHERE DATE(t.created_at + INTERVAL '5 hours 30 minutes') BETWEEN $1 AND $2${branchFilter.replace('u.branch', 'u.branch')}
-        GROUP BY t.service_type ORDER BY amount DESC`, ledgerParams),
+        WHERE t.created_at >= $1 AND t.created_at < $2${branchFilter}
+        GROUP BY t.service_type ORDER BY amount DESC`, txnParams),
 
       pool.query(`
         SELECT DATE(t.created_at + INTERVAL '5 hours 30 minutes') AS day,
@@ -862,8 +855,8 @@ router.get('/finance', authMiddleware, requireRole('is_admin', 'is_superadmin'),
           COALESCE(SUM(t.profit),0) AS profit
         FROM transactions t
         JOIN users u ON t.employee_id=u.id
-        WHERE DATE(t.created_at + INTERVAL '5 hours 30 minutes') BETWEEN $1 AND $2${branchFilter}
-        GROUP BY day ORDER BY day ASC`, ledgerParams),
+        WHERE t.created_at >= $1 AND t.created_at < $2${branchFilter}
+        GROUP BY day ORDER BY day ASC`, txnParams),
     ])
 
     const totalCashIn   = ledgerR.rows.reduce((s, r) => s + parseFloat(r.cash_in),  0)
@@ -1054,9 +1047,10 @@ router.get('/reports', authMiddleware, requireRole('is_employee'), async (req, r
 
     let where = 'WHERE 1=1'
     const params = []
-    if (from)        { params.push(from);        where += ` AND DATE(t.created_at + INTERVAL '5 hours 30 minutes') >= $${params.length}` }
-    if (to)          { params.push(to);          where += ` AND DATE(t.created_at + INTERVAL '5 hours 30 minutes') <= $${params.length}` }
-    if (platform)    { params.push(platform);    where += ` AND t.platform = $${params.length}` }
+    const range = getIstRangeBounds(from, to)
+    if (range.start)        { params.push(range.start);        where += ` AND t.created_at >= $${params.length}` }
+    if (range.endExclusive) { params.push(range.endExclusive); where += ` AND t.created_at < $${params.length}` }
+    if (platform)           { params.push(platform);           where += ` AND t.platform = $${params.length}` }
 
     if (!req.user.is_admin && !req.user.is_superadmin) {
       params.push(req.user.id)
@@ -1068,21 +1062,41 @@ router.get('/reports', authMiddleware, requireRole('is_employee'), async (req, r
 
     if (req.user.is_superadmin) {
       if (branch) { params.push(branch); where += ` AND u.branch = $${params.length}` }
-    } else if (req.user.is_admin) {
-      const userR = await pool.query('SELECT branch FROM users WHERE id=$1', [req.user.id])
-      const b = userR.rows[0]?.branch
-      if (b) { params.push(b); where += ` AND u.branch = $${params.length}` }
+    } else if (req.user.is_admin && req.user.branch) {
+      params.push(req.user.branch)
+      where += ` AND u.branch = $${params.length}`
     }
 
-    // Run full query (for summaries) and paginated query in parallel
-    const [allR, pageR, countR] = await Promise.all([
+    // Aggregate totals/platform/service summaries directly in SQL instead of fetching all rows
+    const [totalsR, platR, svcR, pageR] = await Promise.all([
       pool.query(`
-        SELECT t.amount, t.profit, t.charges_amount, t.charge_pct, t.settled_amount,
-               t.platform, t.bill_platform, t.service_type
+        SELECT COUNT(*) AS count,
+               COALESCE(SUM(t.amount), 0) AS amount,
+               COALESCE(SUM(t.profit), 0) AS profit,
+               COALESCE(SUM(t.charges_amount), 0) AS charges_amount
         FROM transactions t
         LEFT JOIN users u ON t.employee_id=u.id
-        LEFT JOIN customers c ON t.customer_id=c.id
-        ${where} ORDER BY t.created_at DESC`, params),
+        ${where}`, params),
+      pool.query(`
+        SELECT COALESCE(NULLIF(t.platform,''), t.bill_platform, 'Unknown') AS name,
+               COALESCE(SUM(t.amount), 0) AS amount,
+               COUNT(*) AS count
+        FROM transactions t
+        LEFT JOIN users u ON t.employee_id=u.id
+        ${where}
+        GROUP BY 1
+        ORDER BY amount DESC`, params),
+      pool.query(`
+        SELECT t.service_type AS name,
+               COUNT(*) AS count,
+               COALESCE(SUM(t.amount), 0) AS amount,
+               COALESCE(SUM(t.settled_amount), 0) AS settled,
+               COALESCE(SUM(t.charges_amount), 0) AS customer_charges,
+               COALESCE(SUM(COALESCE(t.charge_pct, 0) / 100.0 * COALESCE(t.amount, 0)), 0) AS platform_charges
+        FROM transactions t
+        LEFT JOIN users u ON t.employee_id=u.id
+        ${where}
+        GROUP BY t.service_type`, params),
       pool.query(`
         SELECT t.*, u.name AS employee_name, u.branch,
                c.name AS customer_name, c.coins AS customer_coins,
@@ -1093,54 +1107,42 @@ router.get('/reports', authMiddleware, requireRole('is_employee'), async (req, r
         LEFT JOIN customers c ON t.customer_id=c.id
         ${where} ORDER BY t.created_at DESC
         LIMIT ${PAGE_SIZE} OFFSET ${offset}`, params),
-      pool.query(`
-        SELECT COUNT(*) FROM transactions t
-        LEFT JOIN users u ON t.employee_id=u.id
-        LEFT JOIN customers c ON t.customer_id=c.id
-        ${where}`, params),
     ])
 
-    const allTxns = allR.rows
-    const txns    = pageR.rows
-    const total   = parseInt(countR.rows[0].count)
-
-    // Totals from ALL records
-    const totals = allTxns.reduce((acc, t) => ({
-      amount:         acc.amount         + parseFloat(t.amount || 0),
-      profit:         acc.profit         + parseFloat(t.profit || 0),
-      charges_amount: acc.charges_amount + parseFloat(t.charges_amount || 0),
-      count:          acc.count + 1,
-    }), { amount: 0, profit: 0, charges_amount: 0, count: 0 })
-
-    const netProfit    = totals.profit
-    const gst          = netProfit * 0.18
+    const totalsRow = totalsR.rows[0] || {}
+    const total = parseInt(totalsRow.count || 0)
+    const totals = {
+      amount:         parseFloat(totalsRow.amount || 0),
+      profit:         parseFloat(totalsRow.profit || 0),
+      charges_amount: parseFloat(totalsRow.charges_amount || 0),
+      count:          total,
+    }
+    const txns          = pageR.rows
+    const netProfit     = totals.profit
+    const gst           = netProfit * 0.18
     const profitWithGst = netProfit - gst
 
-    // Platform & service summaries from ALL records
-    const platformMap = {}
-    for (const t of allTxns) {
-      const k = t.platform || t.bill_platform || 'Unknown'
-      if (!platformMap[k]) platformMap[k] = { name: k, amount: 0, count: 0 }
-      platformMap[k].amount += parseFloat(t.amount || 0)
-      platformMap[k].count++
-    }
-    const platformSummary = Object.values(platformMap).sort((a, b) => b.amount - a.amount)
+    const platformSummary = platR.rows.map(p => ({
+      name:   p.name,
+      amount: parseFloat(p.amount || 0),
+      count:  parseInt(p.count || 0),
+    }))
 
     const SERVICE_TYPES = ['Card Withdrawal', 'Bill Pay + Withdrawal', 'Money Transfer (DMT)', 'AEPS', 'Only Bill Payment']
     const serviceMap = {}
     for (const s of SERVICE_TYPES) serviceMap[s] = { name: s, count: 0, amount: 0, settled: 0, customer_charges: 0, platform_charges: 0, commission: 0 }
-    for (const t of allTxns) {
-      const s = t.service_type
-      if (!serviceMap[s]) serviceMap[s] = { name: s, count: 0, amount: 0, settled: 0, customer_charges: 0, platform_charges: 0, commission: 0 }
-      const amt        = parseFloat(t.amount || 0)
-      const custCharge = parseFloat(t.charges_amount || 0)
-      const platCharge = parseFloat(t.charge_pct || 0) / 100 * amt
-      serviceMap[s].count++
-      serviceMap[s].amount           += amt
-      serviceMap[s].settled          += parseFloat(t.settled_amount || 0)
-      serviceMap[s].customer_charges += custCharge
-      serviceMap[s].platform_charges += platCharge
-      serviceMap[s].commission       += custCharge - platCharge
+    for (const row of svcR.rows) {
+      const custCharge = parseFloat(row.customer_charges || 0)
+      const platCharge = parseFloat(row.platform_charges || 0)
+      serviceMap[row.name] = {
+        name: row.name,
+        count: parseInt(row.count || 0),
+        amount: parseFloat(row.amount || 0),
+        settled: parseFloat(row.settled || 0),
+        customer_charges: custCharge,
+        platform_charges: platCharge,
+        commission: custCharge - platCharge,
+      }
     }
     const serviceSummary = Object.values(serviceMap)
 
@@ -1174,79 +1176,117 @@ router.get('/security/users', authMiddleware, requireRole('is_admin'), async (re
 // ── ADMIN full dashboard stats ─────────────────────────────────
 router.get("/admin/stats", authMiddleware, requireRole("is_admin"), async (req, res) => {
   try {
-    const uid        = req.user.id
-    const today      = new Date().toISOString().split('T')[0]
-    const monthStart = today.slice(0, 7) + '-01'
-    const fromDate = req.query.from || today
-    const toDate   = req.query.to   || today
+    const bounds   = getIstDateBounds()
+    const fromDate = req.query.from || bounds.today
+    const toDate   = req.query.to   || bounds.today
+    const perfRange = getIstRangeBounds(fromDate, toDate)
+    const b = req.user.is_superadmin ? (req.query.branch || null) : (req.user.branch || null)
 
-    const userR = await pool.query('SELECT branch FROM users WHERE id=$1', [uid])
-    const b     = userR.rows[0]?.branch || null
+    const cacheKey = `dashboard:admin:stats:${b || 'all'}:${bounds.today}:${fromDate}:${toDate}`
+    const data = await cached(cacheKey, 30, async () => {
+      const empFilter      = b ? 'AND branch=$1' : ''
+      const txnBranchJoin  = b ? 'JOIN users u ON t.employee_id=u.id' : ''
+      const txnBranchWhere = b ? 'AND u.branch=$4' : ''
+      const txnParams      = b
+        ? [bounds.todayStart, bounds.tomorrowStart, bounds.monthStart, b]
+        : [bounds.todayStart, bounds.tomorrowStart, bounds.monthStart]
 
-    const [
-      empR, activeEmpR,
-      txnTodayR, txnMonthR,
-      valTodayR, valMonthR,
-      profTodayR, profMonthR,
-      custTodayR, custTotalR,
-      empPerfR, attendR, custTodayByEmpR
-    ] = b ? await Promise.all([
-      pool.query(`SELECT COUNT(*) FROM users WHERE is_employee=TRUE AND branch=$1`, [b]),
-      pool.query(`SELECT COUNT(*) FROM users WHERE is_employee=TRUE AND is_active=TRUE AND branch=$1`, [b]),
-      pool.query(`SELECT COUNT(*) FROM transactions t JOIN users u ON t.employee_id=u.id WHERE DATE(t.created_at + INTERVAL '5 hours 30 minutes')=$1 AND u.branch=$2`, [today, b]),
-      pool.query(`SELECT COUNT(*) FROM transactions t JOIN users u ON t.employee_id=u.id WHERE t.created_at>=$1 AND u.branch=$2`, [monthStart, b]),
-      pool.query(`SELECT COALESCE(SUM(t.amount),0) AS val FROM transactions t JOIN users u ON t.employee_id=u.id WHERE DATE(t.created_at + INTERVAL '5 hours 30 minutes')=$1 AND u.branch=$2`, [today, b]),
-      pool.query(`SELECT COALESCE(SUM(t.amount),0) AS val FROM transactions t JOIN users u ON t.employee_id=u.id WHERE t.created_at>=$1 AND u.branch=$2`, [monthStart, b]),
-      pool.query(`SELECT COALESCE(SUM(t.profit),0) AS val FROM transactions t JOIN users u ON t.employee_id=u.id WHERE DATE(t.created_at + INTERVAL '5 hours 30 minutes')=$1 AND u.branch=$2`, [today, b]),
-      pool.query(`SELECT COALESCE(SUM(t.profit),0) AS val FROM transactions t JOIN users u ON t.employee_id=u.id WHERE t.created_at>=$1 AND u.branch=$2`, [monthStart, b]),
-      pool.query(`SELECT COUNT(*) FROM customers c JOIN users u ON c.added_by=u.id WHERE c.created_at::date=$1 AND u.branch=$2`, [today, b]),
-      pool.query(`SELECT COUNT(*) FROM customers c JOIN users u ON c.added_by=u.id WHERE u.branch=$1`, [b]),
-      pool.query(`SELECT u.id, u.name, u.coins, COUNT(t.id) AS txn, COALESCE(SUM(t.amount),0) AS value, COALESCE(SUM(t.profit),0) AS profit FROM users u LEFT JOIN transactions t ON t.employee_id=u.id AND DATE(t.created_at + INTERVAL '5 hours 30 minutes') BETWEEN $1 AND $2 WHERE u.is_employee=TRUE AND u.branch=$3 GROUP BY u.id, u.name, u.coins ORDER BY txn DESC LIMIT 10`, [fromDate, toDate, b]),
-      pool.query(`SELECT a.id, u.name AS employee_name, a.check_in, a.check_out, a.status, a.minutes FROM attendance a JOIN users u ON a.user_id=u.id WHERE a.date=$1 AND u.branch=$2 ORDER BY a.check_in ASC`, [today, b]),
-      pool.query(`SELECT u.name AS employee_name, COUNT(c.id)::int AS count FROM customers c JOIN users u ON c.added_by=u.id WHERE c.created_at::date=$1 AND u.branch=$2 GROUP BY u.name ORDER BY count DESC`, [today, b])
-    ]) : await Promise.all([
-      pool.query(`SELECT COUNT(*) FROM users WHERE is_employee=TRUE`),
-      pool.query(`SELECT COUNT(*) FROM users WHERE is_employee=TRUE AND is_active=TRUE`),
-      pool.query(`SELECT COUNT(*) FROM transactions WHERE DATE(created_at + INTERVAL '5 hours 30 minutes')=$1`, [today]),
-      pool.query(`SELECT COUNT(*) FROM transactions WHERE created_at>=$1`, [monthStart]),
-      pool.query(`SELECT COALESCE(SUM(amount),0) AS val FROM transactions WHERE DATE(created_at + INTERVAL '5 hours 30 minutes')=$1`, [today]),
-      pool.query(`SELECT COALESCE(SUM(amount),0) AS val FROM transactions WHERE created_at>=$1`, [monthStart]),
-      pool.query(`SELECT COALESCE(SUM(profit),0) AS val FROM transactions WHERE DATE(created_at + INTERVAL '5 hours 30 minutes')=$1`, [today]),
-      pool.query(`SELECT COALESCE(SUM(profit),0) AS val FROM transactions WHERE created_at>=$1`, [monthStart]),
-      pool.query(`SELECT COUNT(*) FROM customers WHERE created_at::date=$1`, [today]),
-      pool.query(`SELECT COUNT(*) FROM customers`),
-      pool.query(`SELECT u.id, u.name, u.coins, COUNT(t.id) AS txn, COALESCE(SUM(t.amount),0) AS value, COALESCE(SUM(t.profit),0) AS profit FROM users u LEFT JOIN transactions t ON t.employee_id=u.id AND DATE(t.created_at + INTERVAL '5 hours 30 minutes') BETWEEN $1 AND $2 WHERE u.is_employee=TRUE GROUP BY u.id, u.name, u.coins ORDER BY txn DESC LIMIT 10`, [fromDate, toDate]),
-      pool.query(`SELECT a.id, u.name AS employee_name, a.check_in, a.check_out, a.status, a.minutes FROM attendance a JOIN users u ON a.user_id=u.id WHERE a.date=$1 ORDER BY a.check_in ASC`, [today]),
-      pool.query(`SELECT u.name AS employee_name, COUNT(c.id)::int AS count FROM customers c JOIN users u ON c.added_by=u.id WHERE c.created_at::date=$1 GROUP BY u.name ORDER BY count DESC`, [today])
-    ])
+      const custWhereBranch = b ? 'JOIN users u ON c.added_by=u.id WHERE u.branch=$3' : ''
+      const custParams      = b ? [bounds.todayStart, bounds.tomorrowStart, b] : [bounds.todayStart, bounds.tomorrowStart]
 
-    const LATE   = 9 * 60 + 15
-    const isLate = t => { if (!t) return false; const [h,m] = t.split(':').map(Number); return h*60+m > LATE }
-    const maxTxn = Math.max(1, ...empPerfR.rows.map(e => parseInt(e.txn)))
+      const perfParams = b
+        ? [perfRange.start, perfRange.endExclusive, b]
+        : [perfRange.start, perfRange.endExclusive]
 
-    res.json({
-      stats: {
-        totalEmployees:  parseInt(empR.rows[0].count),
-        activeEmployees: parseInt(activeEmpR.rows[0].count),
-        txnToday:        parseInt(txnTodayR.rows[0].count),
-        txnMonth:        parseInt(txnMonthR.rows[0].count),
-        valueToday:      parseFloat(valTodayR.rows[0].val),
-        valueMonth:      parseFloat(valMonthR.rows[0].val),
-        profitToday:     parseFloat(profTodayR.rows[0].val),
-        profitMonth:     parseFloat(profMonthR.rows[0].val),
-        custToday:       parseInt(custTodayR.rows[0].count),
-        custTotal:       parseInt(custTotalR.rows[0].count),
-      },
-      employees: empPerfR.rows.map((e, i) => ({
-        id: e.id, name: e.name,
-        txn: parseInt(e.txn), value: parseFloat(e.value), profit: parseFloat(e.profit),
-        coins: parseInt(e.coins || 0),
-        pct: Math.round(parseInt(e.txn) / maxTxn * 100),
-        badge: i === 0 ? '🏆' : i === 1 ? '⭐' : '',
-      })),
-      attendance: attendR.rows.map(a => ({ ...a, late: isLate(a.check_in) })),
-      custTodayByEmp: custTodayByEmpR.rows,
+      const [empCountsR, txnAggR, custAggR, empPerfR, attendR, custTodayByEmpR] = await Promise.all([
+        pool.query(
+          `SELECT
+             COUNT(*) AS total_employees,
+             COUNT(*) FILTER (WHERE is_active=TRUE) AS active_employees
+           FROM users
+           WHERE is_employee=TRUE ${empFilter}`,
+          b ? [b] : []
+        ),
+        pool.query(
+          `SELECT
+             COUNT(t.id) FILTER (WHERE t.created_at >= $1 AND t.created_at < $2) AS txn_today,
+             COUNT(t.id) AS txn_month,
+             COALESCE(SUM(t.amount) FILTER (WHERE t.created_at >= $1 AND t.created_at < $2), 0) AS val_today,
+             COALESCE(SUM(t.amount), 0) AS val_month,
+             COALESCE(SUM(t.profit) FILTER (WHERE t.created_at >= $1 AND t.created_at < $2), 0) AS prof_today,
+             COALESCE(SUM(t.profit), 0) AS prof_month
+           FROM transactions t
+           ${txnBranchJoin}
+           WHERE t.created_at >= $3 AND t.created_at < $2 ${txnBranchWhere}`,
+          txnParams
+        ),
+        pool.query(
+          `SELECT
+             COUNT(c.id) FILTER (WHERE c.created_at >= $1 AND c.created_at < $2) AS cust_today,
+             COUNT(c.id) AS cust_total
+           FROM customers c
+           ${custWhereBranch}`,
+          custParams
+        ),
+        pool.query(
+          `SELECT u.id, u.name, u.coins, COUNT(t.id) AS txn,
+                  COALESCE(SUM(t.amount),0) AS value, COALESCE(SUM(t.profit),0) AS profit
+           FROM users u
+           LEFT JOIN transactions t ON t.employee_id=u.id AND t.created_at >= $1 AND t.created_at < $2
+           WHERE u.is_employee=TRUE ${b ? 'AND u.branch=$3' : ''}
+           GROUP BY u.id, u.name, u.coins
+           ORDER BY txn DESC LIMIT 10`,
+          perfParams
+        ),
+        pool.query(
+          `SELECT a.id, u.name AS employee_name, a.check_in, a.check_out, a.status, a.minutes
+           FROM attendance a JOIN users u ON a.user_id=u.id
+           WHERE a.date=$1 ${b ? 'AND u.branch=$2' : ''}
+           ORDER BY a.check_in ASC`,
+          b ? [bounds.today, b] : [bounds.today]
+        ),
+        pool.query(
+          `SELECT u.name AS employee_name, COUNT(c.id)::int AS count
+           FROM customers c JOIN users u ON c.added_by=u.id
+           WHERE c.created_at >= $1 AND c.created_at < $2 ${b ? 'AND u.branch=$3' : ''}
+           GROUP BY u.name ORDER BY count DESC`,
+          custParams
+        ),
+      ])
+
+      const ec = empCountsR.rows[0] || {}
+      const ta = txnAggR.rows[0] || {}
+      const ca = custAggR.rows[0] || {}
+      const LATE   = 9 * 60 + 15
+      const isLate = t => { if (!t) return false; const [h,m] = t.split(':').map(Number); return h*60+m > LATE }
+      const maxTxn = Math.max(1, ...empPerfR.rows.map(e => parseInt(e.txn)))
+
+      return {
+        stats: {
+          totalEmployees:  parseInt(ec.total_employees || 0),
+          activeEmployees: parseInt(ec.active_employees || 0),
+          txnToday:        parseInt(ta.txn_today || 0),
+          txnMonth:        parseInt(ta.txn_month || 0),
+          valueToday:      parseFloat(ta.val_today || 0),
+          valueMonth:      parseFloat(ta.val_month || 0),
+          profitToday:     parseFloat(ta.prof_today || 0),
+          profitMonth:     parseFloat(ta.prof_month || 0),
+          custToday:       parseInt(ca.cust_today || 0),
+          custTotal:       parseInt(ca.cust_total || 0),
+        },
+        employees: empPerfR.rows.map((e, i) => ({
+          id: e.id, name: e.name,
+          txn: parseInt(e.txn), value: parseFloat(e.value), profit: parseFloat(e.profit),
+          coins: parseInt(e.coins || 0),
+          pct: Math.round(parseInt(e.txn) / maxTxn * 100),
+          badge: i === 0 ? '🏆' : i === 1 ? '⭐' : '',
+        })),
+        attendance: attendR.rows.map(a => ({ ...a, late: isLate(a.check_in) })),
+        custTodayByEmp: custTodayByEmpR.rows,
+      }
     })
+
+    res.json(data)
   } catch (err) { console.error('admin/stats ERROR:', err.message, err.stack); res.status(500).json({ error: err.message }) }
 })
 // ── EMPLOYEE full dashboard stats ────────────────────────────
@@ -2079,107 +2119,123 @@ router.get('/admin/onboarding-stats', authMiddleware, requireRole('is_admin', 'i
 // ── Admin & SuperAdmin Performance ──────────────────────────────────────
 router.get('/admin/performance', authMiddleware, requireRole('is_admin'), async (req, res) => {
   try {
-    const { from, to } = req.query;
-    let dateFilter = '';
-    let params = [req.user.branch];
+    const { from, to } = req.query
+    const bounds = getIstDateBounds()
+    const params = [req.user.branch]
+    let dateFilter = ''
+
     if (from && to) {
-      dateFilter = ` AND DATE(t.created_at) >= $2 AND DATE(t.created_at) <= $3`;
-      params.push(from, to);
+      const range = getIstRangeBounds(from, to)
+      if (range.start && range.endExclusive) {
+        params.push(range.start, range.endExclusive)
+        dateFilter = ` AND t.created_at >= $2 AND t.created_at < $3`
+      }
     } else if (from === 'today') {
-      dateFilter = ` AND DATE(t.created_at) = CURRENT_DATE`;
+      params.push(bounds.todayStart, bounds.tomorrowStart)
+      dateFilter = ` AND t.created_at >= $2 AND t.created_at < $3`
     }
 
-    // Platform-wise Performance
-    const platformQuery = `
-      SELECT t.platform, COUNT(t.id) as txns, SUM(t.amount) as volume, u.branch
-      FROM transactions t
-      JOIN users u ON u.id = t.employee_id
-      WHERE u.branch = $1 ${dateFilter} AND t.platform IS NOT NULL AND t.platform != ''
-      GROUP BY t.platform, u.branch
-      ORDER BY volume DESC
-    `;
-    const platformRes = await pool.query(platformQuery, params);
-
-    // Top Employee (for current month by default if no date passed, or using the filter)
-    let topEmpFilter = dateFilter;
+    let topEmpFilter = dateFilter
+    const topEmpParams = [...params]
     if (!from || from === 'month') {
-      topEmpFilter = ` AND date_trunc('month', t.created_at) = date_trunc('month', CURRENT_DATE)`;
-    }
-    
-    const topEmpQuery = `
-      SELECT u.id, u.name, COUNT(t.id) as txns, SUM(t.amount) as volume,
-             (SELECT target_amount FROM employee_targets et WHERE et.user_id = u.id ORDER BY et.created_at DESC LIMIT 1) as target_amount
-      FROM transactions t
-      JOIN users u ON u.id = t.employee_id
-      WHERE u.branch = $1 ${topEmpFilter}
-      GROUP BY u.id, u.name
-      ORDER BY volume DESC
-      LIMIT 1
-    `;
-    const topEmpRes = await pool.query(topEmpQuery, params);
-    
-    let topEmployee = topEmpRes.rows[0] || null;
-    if (topEmployee) {
-      topEmployee.target_achievement = topEmployee.target_amount ? (topEmployee.volume / topEmployee.target_amount) * 100 : 0;
+      topEmpParams.length = 1
+      topEmpParams.push(bounds.monthStart, bounds.tomorrowStart)
+      topEmpFilter = ` AND t.created_at >= $2 AND t.created_at < $3`
     }
 
-    res.json({ platforms: platformRes.rows, topEmployee });
+    const [platformRes, topEmpRes] = await Promise.all([
+      pool.query(
+        `SELECT t.platform, COUNT(t.id) AS txns, SUM(t.amount) AS volume, u.branch
+         FROM transactions t
+         JOIN users u ON u.id = t.employee_id
+         WHERE u.branch = $1 ${dateFilter} AND t.platform IS NOT NULL AND t.platform != ''
+         GROUP BY t.platform, u.branch
+         ORDER BY volume DESC`,
+        params
+      ),
+      pool.query(
+        `SELECT u.id, u.name, COUNT(t.id) AS txns, SUM(t.amount) AS volume,
+                (SELECT target_amount FROM employee_targets et WHERE et.user_id = u.id ORDER BY et.created_at DESC LIMIT 1) AS target_amount
+         FROM transactions t
+         JOIN users u ON u.id = t.employee_id
+         WHERE u.branch = $1 ${topEmpFilter}
+         GROUP BY u.id, u.name
+         ORDER BY volume DESC
+         LIMIT 1`,
+        topEmpParams
+      ),
+    ])
+
+    const topEmployee = topEmpRes.rows[0] || null
+    if (topEmployee) {
+      topEmployee.target_achievement = topEmployee.target_amount ? (topEmployee.volume / topEmployee.target_amount) * 100 : 0
+    }
+
+    res.json({ platforms: platformRes.rows, topEmployee })
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: err.message })
   }
-});
+})
 
 router.get('/superadmin/performance', authMiddleware, requireRole('is_superadmin'), async (req, res) => {
   try {
-    const { from, to } = req.query;
-    let dateFilter = '';
-    let params = [];
+    const { from, to } = req.query
+    const bounds = getIstDateBounds()
+    const params = []
+    let dateFilter = ''
+
     if (from && to) {
-      dateFilter = ` WHERE DATE(t.created_at) >= $1 AND DATE(t.created_at) <= $2`;
-      params.push(from, to);
+      const range = getIstRangeBounds(from, to)
+      if (range.start && range.endExclusive) {
+        params.push(range.start, range.endExclusive)
+        dateFilter = ` WHERE t.created_at >= $1 AND t.created_at < $2`
+      }
     } else if (from === 'today') {
-      dateFilter = ` WHERE DATE(t.created_at) = CURRENT_DATE`;
+      params.push(bounds.todayStart, bounds.tomorrowStart)
+      dateFilter = ` WHERE t.created_at >= $1 AND t.created_at < $2`
     }
 
-    // Platform-wise Performance across all branches
-    const platformQuery = `
-      SELECT t.platform, COUNT(t.id) as txns, SUM(t.amount) as volume, u.branch
-      FROM transactions t
-      JOIN users u ON u.id = t.employee_id
-      ${dateFilter ? dateFilter + ' AND ' : 'WHERE '} t.platform IS NOT NULL AND t.platform != ''
-      GROUP BY t.platform, u.branch
-      ORDER BY volume DESC
-    `;
-    const platformRes = await pool.query(platformQuery, params);
-
-    // Top Employee across all branches
-    let topEmpFilter = dateFilter;
+    let topEmpFilter = dateFilter
+    const topEmpParams = [...params]
     if (!from || from === 'month') {
-      topEmpFilter = ` WHERE date_trunc('month', t.created_at) = date_trunc('month', CURRENT_DATE)`;
-    }
-    
-    const topEmpQuery = `
-      SELECT u.id, u.name, u.branch, COUNT(t.id) as txns, SUM(t.amount) as volume,
-             (SELECT target_amount FROM employee_targets et WHERE et.user_id = u.id ORDER BY et.created_at DESC LIMIT 1) as target_amount
-      FROM transactions t
-      JOIN users u ON u.id = t.employee_id
-      ${topEmpFilter}
-      GROUP BY u.id, u.name, u.branch
-      ORDER BY volume DESC
-      LIMIT 1
-    `;
-    const topEmpRes = await pool.query(topEmpQuery, params);
-    
-    let topEmployee = topEmpRes.rows[0] || null;
-    if (topEmployee) {
-      topEmployee.target_achievement = topEmployee.target_amount ? (topEmployee.volume / topEmployee.target_amount) * 100 : 0;
+      topEmpParams.length = 0
+      topEmpParams.push(bounds.monthStart, bounds.tomorrowStart)
+      topEmpFilter = ` WHERE t.created_at >= $1 AND t.created_at < $2`
     }
 
-    res.json({ platforms: platformRes.rows, topEmployee });
+    const [platformRes, topEmpRes] = await Promise.all([
+      pool.query(
+        `SELECT t.platform, COUNT(t.id) AS txns, SUM(t.amount) AS volume, u.branch
+         FROM transactions t
+         JOIN users u ON u.id = t.employee_id
+         ${dateFilter ? dateFilter + ' AND ' : 'WHERE '} t.platform IS NOT NULL AND t.platform != ''
+         GROUP BY t.platform, u.branch
+         ORDER BY volume DESC`,
+        params
+      ),
+      pool.query(
+        `SELECT u.id, u.name, u.branch, COUNT(t.id) AS txns, SUM(t.amount) AS volume,
+                (SELECT target_amount FROM employee_targets et WHERE et.user_id = u.id ORDER BY et.created_at DESC LIMIT 1) AS target_amount
+         FROM transactions t
+         JOIN users u ON u.id = t.employee_id
+         ${topEmpFilter}
+         GROUP BY u.id, u.name, u.branch
+         ORDER BY volume DESC
+         LIMIT 1`,
+        topEmpParams
+      ),
+    ])
+
+    const topEmployee = topEmpRes.rows[0] || null
+    if (topEmployee) {
+      topEmployee.target_achievement = topEmployee.target_amount ? (topEmployee.volume / topEmployee.target_amount) * 100 : 0
+    }
+
+    res.json({ platforms: platformRes.rows, topEmployee })
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: err.message })
   }
-});
+})
 
 
 // ── Employee Master Profile ─────────────────────────────────────────────

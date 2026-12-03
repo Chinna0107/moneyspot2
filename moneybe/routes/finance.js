@@ -1,14 +1,16 @@
 const express                         = require('express')
 const pool                            = require('../db')
 const { authMiddleware, requireRole } = require('../middleware/auth')
+const { getIstDateBounds, getIstRangeBounds } = require('../utils/dateBounds')
 const router                          = express.Router()
 
-const today      = () => new Date().toISOString().split('T')[0]
-const monthStart = () => today().slice(0, 7) + '-01'
+const today      = () => getIstDateBounds().today
+const monthStart = () => getIstDateBounds().monthStartDate
 
-// helper: get branch scope
+// helper: get branch scope (uses cached req.user.branch attached by authMiddleware)
 const getBranch = async (req) => {
   if (req.user.is_superadmin) return req.query.branch || null
+  if (req.user.branch !== undefined) return req.user.branch || null
   const r = await pool.query('SELECT branch FROM users WHERE id=$1', [req.user.id])
   return r.rows[0]?.branch || null
 }
@@ -31,39 +33,47 @@ const addLedgerEntry = async (client, { branch, wallet_id, wallet_name, type, am
 router.get('/summary', authMiddleware, requireRole('is_admin'), async (req, res) => {
   try {
     const branch = await getBranch(req)
-    const t = today()
+    const bounds = getIstDateBounds()
     const bf = branch ? 'AND w.branch=$1' : ''
     const p  = branch ? [branch] : []
-    const tp = branch ? [branch, t] : [t]
-    const tIdx = branch ? '$2' : '$1'
-    const bIdx = branch ? 'AND u.branch=$1' : ''
+    const txnParams = branch ? [bounds.todayStart, bounds.tomorrowStart, branch] : [bounds.todayStart, bounds.tomorrowStart]
+    const expParams = branch ? [bounds.today, branch] : [bounds.today]
 
-    const [walletsR, cashWalletR, bankWalletR, inflowR, outflowR, profitR, pendingR] = await Promise.all([
-      // total wallet balance
-      pool.query(`SELECT COALESCE(SUM(balance),0) AS total FROM wallets w WHERE is_active=TRUE ${bf}`, p),
-      // cash in hand = balance of 'Cash in Hand' wallet
-      pool.query(`SELECT COALESCE(SUM(balance),0) AS val FROM wallets w WHERE name='Cash in Hand' AND is_active=TRUE ${bf}`, p),
-      // bank balance = balance of 'Bank Account' wallet
-      pool.query(`SELECT COALESCE(SUM(balance),0) AS val FROM wallets w WHERE name='Bank Account' AND is_active=TRUE ${bf}`, p),
-      // today inflow
-      pool.query(`SELECT COALESCE(SUM(t.amount),0) AS val FROM transactions t JOIN users u ON t.employee_id=u.id WHERE DATE(t.created_at + INTERVAL '5 hours 30 minutes')=${tIdx} ${bIdx}`, tp),
-      // today outflow (expenses)
-      pool.query(`SELECT COALESCE(SUM(amount),0) AS val FROM expenses WHERE date=${tIdx} ${branch ? 'AND branch=$1' : ''}`, tp),
-      // today profit
-      pool.query(`SELECT COALESCE(SUM(t.profit),0) AS val FROM transactions t JOIN users u ON t.employee_id=u.id WHERE DATE(t.created_at + INTERVAL '5 hours 30 minutes')=${tIdx} ${bIdx}`, tp),
-      // pending settlements
+    const [walletsAggR, txnAggR, outflowR, pendingR] = await Promise.all([
+      pool.query(
+        `SELECT
+           COALESCE(SUM(balance), 0) AS total,
+           COALESCE(SUM(balance) FILTER (WHERE name='Cash in Hand'), 0) AS cash_in_hand,
+           COALESCE(SUM(balance) FILTER (WHERE name='Bank Account'), 0) AS bank_balance
+         FROM wallets w WHERE is_active=TRUE ${bf}`,
+        p
+      ),
+      pool.query(
+        `SELECT
+           COALESCE(SUM(t.amount), 0) AS today_inflow,
+           COALESCE(SUM(t.profit), 0) AS today_profit
+         FROM transactions t
+         ${branch ? 'JOIN users u ON t.employee_id=u.id' : ''}
+         WHERE t.created_at >= $1 AND t.created_at < $2 ${branch ? 'AND u.branch=$3' : ''}`,
+        txnParams
+      ),
+      pool.query(`SELECT COALESCE(SUM(amount),0) AS val FROM expenses WHERE date=$1 ${branch ? 'AND branch=$2' : ''}`, expParams),
       pool.query(`SELECT COUNT(*) AS cnt, COALESCE(SUM(amount),0) AS val FROM settlements WHERE status='pending' ${branch ? 'AND branch=$1' : ''}`, p),
     ])
 
+    const wa = walletsAggR.rows[0] || {}
+    const ta = txnAggR.rows[0] || {}
+    const er = outflowR.rows[0] || {}
+    const pr = pendingR.rows[0] || {}
     res.json({
-      walletBalance:      parseFloat(walletsR.rows[0].total),
-      cashInHand:         parseFloat(cashWalletR.rows[0].val),
-      bankBalance:        parseFloat(bankWalletR.rows[0].val),
-      todayInflow:        parseFloat(inflowR.rows[0].val),
-      todayOutflow:       parseFloat(outflowR.rows[0].val),
-      todayProfit:        parseFloat(profitR.rows[0].val),
-      pendingSettlements: parseInt(pendingR.rows[0].cnt),
-      pendingAmount:      parseFloat(pendingR.rows[0].val),
+      walletBalance:      parseFloat(wa.total || 0),
+      cashInHand:         parseFloat(wa.cash_in_hand || 0),
+      bankBalance:        parseFloat(wa.bank_balance || 0),
+      todayInflow:        parseFloat(ta.today_inflow || 0),
+      todayOutflow:       parseFloat(er.val || 0),
+      todayProfit:        parseFloat(ta.today_profit || 0),
+      pendingSettlements: parseInt(pr.cnt || 0),
+      pendingAmount:      parseFloat(pr.val || 0),
     })
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
@@ -71,33 +81,32 @@ router.get('/summary', authMiddleware, requireRole('is_admin'), async (req, res)
 // ── Wallets ───────────────────────────────────────────────────
 router.get('/wallets', authMiddleware, requireRole('is_admin'), async (req, res) => {
   try {
-    const branch    = await getBranch(req)
-    const todayDate = today()
-    const ms        = monthStart()
+    const branch = await getBranch(req)
+    const bounds = getIstDateBounds()
 
     const r = branch
       ? await pool.query(`
           SELECT w.*,
-            COALESCE(SUM(CASE WHEN l.type='credit' AND DATE(l.created_at + INTERVAL '5 hours 30 minutes')=$2 THEN l.amount ELSE 0 END),0) AS today_inflow,
-            COALESCE(SUM(CASE WHEN l.type='debit'  AND DATE(l.created_at + INTERVAL '5 hours 30 minutes')=$2 THEN l.amount ELSE 0 END),0) AS today_outflow,
-            COALESCE(SUM(CASE WHEN l.type='credit' AND l.created_at>=$3 THEN l.amount ELSE 0 END),0) AS month_inflow,
-            COALESCE(SUM(CASE WHEN l.type='debit'  AND l.created_at>=$3 THEN l.amount ELSE 0 END),0) AS month_outflow,
-            COUNT(CASE WHEN l.ref_type='txn' AND DATE(l.created_at + INTERVAL '5 hours 30 minutes')=$2 THEN 1 END) / 2 AS today_txns
+            COALESCE(SUM(l.amount) FILTER (WHERE l.type='credit' AND l.created_at >= $2 AND l.created_at < $3), 0) AS today_inflow,
+            COALESCE(SUM(l.amount) FILTER (WHERE l.type='debit'  AND l.created_at >= $2 AND l.created_at < $3), 0) AS today_outflow,
+            COALESCE(SUM(l.amount) FILTER (WHERE l.type='credit'), 0) AS month_inflow,
+            COALESCE(SUM(l.amount) FILTER (WHERE l.type='debit'), 0) AS month_outflow,
+            COUNT(*) FILTER (WHERE l.ref_type='txn' AND l.created_at >= $2 AND l.created_at < $3) / 2 AS today_txns
           FROM wallets w
-          LEFT JOIN ledger l ON l.wallet_id = w.id
+          LEFT JOIN ledger l ON l.wallet_id = w.id AND l.created_at >= $4 AND l.created_at < $3
           WHERE w.branch=$1 AND w.is_active=TRUE
-          GROUP BY w.id ORDER BY w.wallet_type, w.name`, [branch, todayDate, ms])
+          GROUP BY w.id ORDER BY w.wallet_type, w.name`, [branch, bounds.todayStart, bounds.tomorrowStart, bounds.monthStart])
       : await pool.query(`
           SELECT w.*,
-            COALESCE(SUM(CASE WHEN l.type='credit' AND DATE(l.created_at + INTERVAL '5 hours 30 minutes')=$1 THEN l.amount ELSE 0 END),0) AS today_inflow,
-            COALESCE(SUM(CASE WHEN l.type='debit'  AND DATE(l.created_at + INTERVAL '5 hours 30 minutes')=$1 THEN l.amount ELSE 0 END),0) AS today_outflow,
-            COALESCE(SUM(CASE WHEN l.type='credit' AND l.created_at>=$2 THEN l.amount ELSE 0 END),0) AS month_inflow,
-            COALESCE(SUM(CASE WHEN l.type='debit'  AND l.created_at>=$2 THEN l.amount ELSE 0 END),0) AS month_outflow,
-            COUNT(CASE WHEN l.ref_type='txn' AND DATE(l.created_at + INTERVAL '5 hours 30 minutes')=$1 THEN 1 END) / 2 AS today_txns
+            COALESCE(SUM(l.amount) FILTER (WHERE l.type='credit' AND l.created_at >= $1 AND l.created_at < $2), 0) AS today_inflow,
+            COALESCE(SUM(l.amount) FILTER (WHERE l.type='debit'  AND l.created_at >= $1 AND l.created_at < $2), 0) AS today_outflow,
+            COALESCE(SUM(l.amount) FILTER (WHERE l.type='credit'), 0) AS month_inflow,
+            COALESCE(SUM(l.amount) FILTER (WHERE l.type='debit'), 0) AS month_outflow,
+            COUNT(*) FILTER (WHERE l.ref_type='txn' AND l.created_at >= $1 AND l.created_at < $2) / 2 AS today_txns
           FROM wallets w
-          LEFT JOIN ledger l ON l.wallet_id = w.id
+          LEFT JOIN ledger l ON l.wallet_id = w.id AND l.created_at >= $3 AND l.created_at < $2
           WHERE w.is_active=TRUE
-          GROUP BY w.id ORDER BY w.branch, w.wallet_type, w.name`, [todayDate, ms])
+          GROUP BY w.id ORDER BY w.branch, w.wallet_type, w.name`, [bounds.todayStart, bounds.tomorrowStart, bounds.monthStart])
     res.json(r.rows)
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
@@ -204,58 +213,64 @@ router.get('/cashflow', authMiddleware, requireRole('is_admin'), async (req, res
   try {
     const branch = await getBranch(req)
     const { from = monthStart(), to = today(), employee_id } = req.query
-    const p = branch ? [branch, from, to] : [from, to]
-    const bf = branch ? 'AND u.branch=$1' : ''
-    const ef = branch ? 'AND branch=$1'   : ''
-    const o  = branch ? 1 : 0
-    
-    // Add employee filter if provided
-    let empFilter = ''
+    const range = getIstRangeBounds(from, to)
+
+    const txnParams = [range.start, range.endExclusive]
+    let txnWhere = 't.created_at >= $1 AND t.created_at < $2'
+    if (branch) {
+      txnParams.push(branch)
+      txnWhere += ` AND u.branch=$${txnParams.length}`
+    }
     if (employee_id) {
-      p.push(employee_id)
-      empFilter = ` AND t.employee_id=$${p.length}`
+      txnParams.push(employee_id)
+      txnWhere += ` AND t.employee_id=$${txnParams.length}`
     }
 
-    const [txnR, expR, profitR, walletInflowR, walletOutflowR, platformChargeR] = await Promise.all([
-      // Total amount collected from customers
-      pool.query(`SELECT COALESCE(SUM(t.amount),0) AS val FROM transactions t JOIN users u ON t.employee_id=u.id WHERE DATE(t.created_at + INTERVAL '5 hours 30 minutes') BETWEEN $${o+1} AND $${o+2} ${bf}${empFilter}`, p),
-      // Expenses paid out
-      pool.query(`SELECT COALESCE(SUM(amount),0) AS val FROM expenses WHERE date BETWEEN $${o+1} AND $${o+2} ${ef}`, p.slice(0, branch ? 3 : 2)),
-      // Net profit (customer charges - platform charges)
-      pool.query(`SELECT COALESCE(SUM(t.profit),0) AS val FROM transactions t JOIN users u ON t.employee_id=u.id WHERE DATE(t.created_at + INTERVAL '5 hours 30 minutes') BETWEEN $${o+1} AND $${o+2} ${bf}${empFilter}`, p),
-      // Wallet inflow = amount + customer charges (what customer paid us)
-      pool.query(`SELECT COALESCE(SUM(t.wallet_inflow),0) AS val FROM transactions t JOIN users u ON t.employee_id=u.id WHERE DATE(t.created_at + INTERVAL '5 hours 30 minutes') BETWEEN $${o+1} AND $${o+2} ${bf}${empFilter}`, p),
-      // Wallet outflow = amount + platform charges (what we paid platform)
-      pool.query(`SELECT COALESCE(SUM(t.wallet_outflow),0) AS val FROM transactions t JOIN users u ON t.employee_id=u.id WHERE DATE(t.created_at + INTERVAL '5 hours 30 minutes') BETWEEN $${o+1} AND $${o+2} ${bf}${empFilter}`, p),
-      // Platform charges paid
-      pool.query(`SELECT COALESCE(SUM(t.platform_charge),0) AS val FROM transactions t JOIN users u ON t.employee_id=u.id WHERE DATE(t.created_at + INTERVAL '5 hours 30 minutes') BETWEEN $${o+1} AND $${o+2} ${bf}${empFilter}`, p),
+    const expParams = branch ? [from, to, branch] : [from, to]
+    const expWhere  = branch ? 'date BETWEEN $1 AND $2 AND branch=$3' : 'date BETWEEN $1 AND $2'
+
+    const [txnAggR, expR] = await Promise.all([
+      pool.query(
+        `SELECT
+           COALESCE(SUM(t.amount), 0) AS txn_amount,
+           COALESCE(SUM(t.profit), 0) AS profit,
+           COALESCE(SUM(t.wallet_inflow), 0) AS wallet_inflow,
+           COALESCE(SUM(t.wallet_outflow), 0) AS wallet_outflow,
+           COALESCE(SUM(t.platform_charge), 0) AS platform_charge
+         FROM transactions t
+         ${branch ? 'JOIN users u ON t.employee_id=u.id' : ''}
+         WHERE ${txnWhere}`,
+        txnParams
+      ),
+      pool.query(`SELECT COALESCE(SUM(amount),0) AS val FROM expenses WHERE ${expWhere}`, expParams),
     ])
 
-    const txnAmount      = parseFloat(txnR.rows[0].val)
+    const ta             = txnAggR.rows[0] || {}
+    const txnAmount      = parseFloat(ta.txn_amount || 0)
     const expenses       = parseFloat(expR.rows[0].val)
-    const profit         = parseFloat(profitR.rows[0].val)
-    const walletInflow   = parseFloat(walletInflowR.rows[0].val)
-    const walletOutflow  = parseFloat(walletOutflowR.rows[0].val)
-    const platformCharge = parseFloat(platformChargeR.rows[0].val)
-    const custCharges    = profit + platformCharge  // customer_charges = profit + platform_charge
+    const profit         = parseFloat(ta.profit || 0)
+    const walletInflow   = parseFloat(ta.wallet_inflow || 0)
+    const walletOutflow  = parseFloat(ta.wallet_outflow || 0)
+    const platformCharge = parseFloat(ta.platform_charge || 0)
+    const custCharges    = profit + platformCharge
     const net            = profit - expenses
 
     res.json({
       inflow: {
-        customerPayments: txnAmount,       // base amount from customers
-        customerCharges:  custCharges,     // charges collected from customers
-        walletInflow:     walletInflow,    // total cash received (amount + charges)
+        customerPayments: txnAmount,
+        customerCharges:  custCharges,
+        walletInflow:     walletInflow,
         total:            walletInflow,
       },
       outflow: {
-        platformSettlement: txnAmount,     // base amount paid to platform
-        platformCharges:    platformCharge,// platform fee paid
-        walletOutflow:      walletOutflow, // total cash paid to platform
-        expenses:           expenses,      // branch expenses
+        platformSettlement: txnAmount,
+        platformCharges:    platformCharge,
+        walletOutflow:      walletOutflow,
+        expenses:           expenses,
         total:              walletOutflow + expenses,
       },
-      profit:  profit,
-      net:     net,
+      profit,
+      net,
     })
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
@@ -458,32 +473,55 @@ router.get('/profit', authMiddleware, requireRole('is_admin'), async (req, res) 
     const bf = branch ? 'AND u.branch=$2' : ''
     const ef = branch ? 'AND branch=$2'   : ''
     
-    // Build parameters array
-    const tp = branch ? [t, branch] : [t]
-    const mp = branch ? [ms, branch] : [ms]
-    
-    // Add employee filter if provided
-    let empFilter = ''
+    const bounds = getIstDateBounds()
+    const txnParams = [bounds.monthStart, bounds.tomorrowStart, bounds.todayStart]
+    let txnWhere = 't.created_at >= $1 AND t.created_at < $2'
+    if (branch) {
+      txnParams.push(branch)
+      txnWhere += ` AND u.branch=$${txnParams.length}`
+    }
     if (employee_id) {
-      tp.push(employee_id)
-      mp.push(employee_id)
-      empFilter = ` AND t.employee_id=$${tp.length}`
+      txnParams.push(employee_id)
+      txnWhere += ` AND t.employee_id=$${txnParams.length}`
     }
 
-    const [todayProfitR, monthProfitR, todayExpR, monthExpR] = await Promise.all([
-      pool.query(`SELECT COALESCE(SUM(t.profit),0) AS val FROM transactions t JOIN users u ON t.employee_id=u.id WHERE DATE(t.created_at + INTERVAL '5 hours 30 minutes')=$1 ${bf}${empFilter}`, tp),
-      pool.query(`SELECT COALESCE(SUM(t.profit),0) AS val FROM transactions t JOIN users u ON t.employee_id=u.id WHERE DATE(t.created_at + INTERVAL '5 hours 30 minutes')>=$1 ${bf}${empFilter}`, mp),
-      pool.query(`SELECT COALESCE(SUM(amount),0) AS val FROM expenses WHERE date=$1 ${ef}`, tp.slice(0, branch ? 2 : 1)),
-      pool.query(`SELECT COALESCE(SUM(amount),0) AS val FROM expenses WHERE date>=$1 ${ef}`, mp.slice(0, branch ? 2 : 1)),
+    const expParams = branch ? [bounds.monthStartDate, bounds.today, branch] : [bounds.monthStartDate, bounds.today]
+    const expBranchWhere = branch ? ' AND branch=$3' : ''
+
+    const [profitAggR, expAggR] = await Promise.all([
+      pool.query(
+        `SELECT
+           COALESCE(SUM(t.profit) FILTER (WHERE t.created_at >= $3 AND t.created_at < $2), 0) AS today_profit,
+           COALESCE(SUM(t.profit), 0) AS month_profit
+         FROM transactions t
+         ${branch ? 'JOIN users u ON t.employee_id=u.id' : ''}
+         WHERE ${txnWhere}`,
+        txnParams
+      ),
+      pool.query(
+        `SELECT
+           COALESCE(SUM(amount) FILTER (WHERE date=$2), 0) AS today_exp,
+           COALESCE(SUM(amount), 0) AS month_exp
+         FROM expenses
+         WHERE date >= $1${expBranchWhere}`,
+        expParams
+      ),
     ])
 
+    const pa = profitAggR.rows[0] || {}
+    const ea = expAggR.rows[0] || {}
+    const todayInflow   = parseFloat(pa.today_profit || 0)
+    const monthInflow   = parseFloat(pa.month_profit || 0)
+    const todayExpenses = parseFloat(ea.today_exp || 0)
+    const monthExpenses = parseFloat(ea.month_exp || 0)
+
     res.json({
-      todayProfit:  parseFloat(todayProfitR.rows[0].val)  - parseFloat(todayExpR.rows[0].val),
-      monthProfit:  parseFloat(monthProfitR.rows[0].val)  - parseFloat(monthExpR.rows[0].val),
-      todayInflow:  parseFloat(todayProfitR.rows[0].val),
-      monthInflow:  parseFloat(monthProfitR.rows[0].val),
-      todayExpenses: parseFloat(todayExpR.rows[0].val),
-      monthExpenses: parseFloat(monthExpR.rows[0].val),
+      todayProfit:   todayInflow - todayExpenses,
+      monthProfit:   monthInflow - monthExpenses,
+      todayInflow,
+      monthInflow,
+      todayExpenses,
+      monthExpenses,
     })
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
@@ -515,18 +553,17 @@ router.get('/alerts', authMiddleware, requireRole('is_admin'), async (req, res) 
 // ── Superadmin: all wallets grouped by branch ─────────────────
 router.get('/wallets/all', authMiddleware, requireRole('is_superadmin'), async (req, res) => {
   try {
-    const todayDate = today()
-    const ms        = monthStart()
+    const bounds = getIstDateBounds()
     const r = await pool.query(`
       SELECT w.*,
-        COALESCE(SUM(CASE WHEN l.type='credit' AND DATE(l.created_at + INTERVAL '5 hours 30 minutes')=$1 THEN l.amount ELSE 0 END),0) AS today_inflow,
-        COALESCE(SUM(CASE WHEN l.type='debit'  AND DATE(l.created_at + INTERVAL '5 hours 30 minutes')=$1 THEN l.amount ELSE 0 END),0) AS today_outflow,
-        COALESCE(SUM(CASE WHEN l.type='credit' AND l.created_at>=$2 THEN l.amount ELSE 0 END),0) AS month_inflow,
-        COALESCE(SUM(CASE WHEN l.type='debit'  AND l.created_at>=$2 THEN l.amount ELSE 0 END),0) AS month_outflow
+        COALESCE(SUM(l.amount) FILTER (WHERE l.type='credit' AND l.created_at >= $1 AND l.created_at < $2), 0) AS today_inflow,
+        COALESCE(SUM(l.amount) FILTER (WHERE l.type='debit'  AND l.created_at >= $1 AND l.created_at < $2), 0) AS today_outflow,
+        COALESCE(SUM(l.amount) FILTER (WHERE l.type='credit'), 0) AS month_inflow,
+        COALESCE(SUM(l.amount) FILTER (WHERE l.type='debit'), 0) AS month_outflow
       FROM wallets w
-      LEFT JOIN ledger l ON l.wallet_id = w.id
+      LEFT JOIN ledger l ON l.wallet_id = w.id AND l.created_at >= $3 AND l.created_at < $2
       WHERE w.is_active=TRUE
-      GROUP BY w.id ORDER BY w.branch, w.wallet_type, w.name`, [todayDate, ms])
+      GROUP BY w.id ORDER BY w.branch, w.wallet_type, w.name`, [bounds.todayStart, bounds.tomorrowStart, bounds.monthStart])
     res.json(r.rows)
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
@@ -536,6 +573,7 @@ router.get('/performance', authMiddleware, requireRole('is_admin'), async (req, 
   try {
     const branch = await getBranch(req)
     const { from = monthStart(), to = today(), employee_id, service_type } = req.query
+    const range = getIstRangeBounds(from, to)
     
     let baseQuery = `
       SELECT 
@@ -549,9 +587,9 @@ router.get('/performance', authMiddleware, requireRole('is_admin'), async (req, 
         COALESCE(AVG(t.profit), 0) as avg_profit_per_transaction
       FROM users u
       LEFT JOIN transactions t ON u.id = t.employee_id 
-        AND DATE(t.created_at + INTERVAL '5 hours 30 minutes') BETWEEN $1 AND $2`
+        AND t.created_at >= $1 AND t.created_at < $2`
     
-    const params = [from, to]
+    const params = [range.start, range.endExclusive]
     let whereClause = ' WHERE u.is_employee = TRUE'
     
     if (branch) {

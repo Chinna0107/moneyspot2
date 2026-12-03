@@ -142,10 +142,17 @@ const EXTRA_SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS idx_txn_customer_id ON transactions(customer_id);
   CREATE INDEX IF NOT EXISTS idx_customers_added_by_created ON customers(added_by, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_customers_branch ON customers(branch);
+  CREATE INDEX IF NOT EXISTS idx_customers_status_branch ON customers(status, branch, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_users_branch ON users(branch);
+  CREATE INDEX IF NOT EXISTS idx_users_role_flags ON users(is_employee, is_active, branch);
   CREATE INDEX IF NOT EXISTS idx_attendance_user_date ON attendance(user_id, date);
   CREATE INDEX IF NOT EXISTS idx_employee_targets_lookup ON employee_targets(user_id, year, month);
   CREATE INDEX IF NOT EXISTS idx_pending_payments_branch_created ON pending_payments(branch, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_customer_cards_customer_id ON customer_cards(customer_id);
+  CREATE INDEX IF NOT EXISTS idx_ledger_wallet_created ON ledger(wallet_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_ledger_branch_created ON ledger(branch, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_expenses_branch_date ON expenses(branch, date DESC);
+  CREATE INDEX IF NOT EXISTS idx_leads_emp_created ON leads(employee_id, created_at DESC);
 
   -- Assignments & tests
   CREATE TABLE IF NOT EXISTS assignments (

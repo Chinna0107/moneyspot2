@@ -1,27 +1,39 @@
 import { useState, useEffect, useCallback } from 'react'
 import { api } from '../utils/api'
-import { getCurrentToken, getTokenByRole } from '../utils/tokenUtils'
+import { getCurrentToken, getTokenByRole, getUserByRole } from '../utils/tokenUtils'
+import { cacheGet, cacheSet, TTL } from '../utils/cache'
 
 const auth = () => ({ Authorization: `Bearer ${getCurrentToken()}` })
 
-// ── useLeads ──────────────────────────────────────────────────
+// ── useLeads (SWR cached) ─────────────────────────────────────
 export function useLeads(filterStatus = '', filterType = '') {
-  const [leads, setLeads]     = useState([])
-  const [stats, setStats]     = useState({})
-  const [loading, setLoading] = useState(true)
+  const userId = (getUserByRole('employee') || getUserByRole('admin') || getUserByRole('superadmin'))?.id || 'anon'
+  const cacheKey = `leads_${userId}_${filterStatus}_${filterType}`
+  const initial = cacheGet(cacheKey)
+
+  const [leads, setLeads]     = useState(initial?.leads ?? [])
+  const [stats, setStats]     = useState(initial?.stats ?? {})
+  const [loading, setLoading] = useState(!initial)
   const [error, setError]     = useState('')
 
-  const load = useCallback(() => {
-    setLoading(true)
+  const load = useCallback((force = false) => {
+    const cached = cacheGet(cacheKey)
+    if (!force && cached) {
+      setLeads(cached.leads); setStats(cached.stats); setLoading(false)
+    } else if (!cached) {
+      setLoading(true)
+    }
     const p = new URLSearchParams()
     if (filterStatus) p.set('status', filterStatus)
     if (filterType)   p.set('lead_type', filterType)
     Promise.all([
       api(`/leads?${p}`, { headers: auth() }),
       api('/leads/stats', { headers: auth() }),
-    ]).then(([l, s]) => { setLeads(l); setStats(s); setLoading(false); setError('') })
-      .catch(e => { setError(e.message); setLoading(false) })
-  }, [filterStatus, filterType])
+    ]).then(([l, s]) => {
+      cacheSet(cacheKey, { leads: l, stats: s }, TTL.dashboard)
+      setLeads(l); setStats(s); setLoading(false); setError('')
+    }).catch(e => { setError(e.message); setLoading(false) })
+  }, [cacheKey, filterStatus, filterType])
 
   useEffect(() => { load() }, [load])
 

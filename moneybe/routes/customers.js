@@ -15,9 +15,12 @@ pool.query('ALTER TABLE customers ADD COLUMN IF NOT EXISTS address TEXT')
   .catch(err => console.error('Error adding address column to customers:', err.message))
 
 const invalidateCustomerCache = async () => {
-  await redis.del('customers:all')
-  await redis.del('customers:pending')
-  await redis.del('customers:approved')
+  redis.delPattern('customers:')
+  await Promise.all([
+    redis.del('customers:all'),
+    redis.del('customers:pending'),
+    redis.del('customers:approved'),
+  ])
 }
 
 // ── All named routes MUST come before /:id ────────────────────
@@ -130,9 +133,23 @@ router.get('/my', authMiddleware, requireRole('is_employee'), async (req, res) =
     const hit = await redis.get(key)
     if (hit) return res.json(JSON.parse(hit))
 
-    // Use a single JOIN-based aggregation instead of correlated subqueries per row
+    // Scoped CTE avoids scanning the entire transactions table across all employees
     const r = await pool.query(
-      `SELECT c.*,
+      `WITH my_custs AS (
+         SELECT * FROM customers WHERE added_by = $1
+       ),
+       cust_txns AS (
+         SELECT t.customer_id,
+                SUM(t.amount)                                          AS total_amount,
+                COUNT(*)                                               AS txn_count,
+                array_remove(array_agg(DISTINCT t.service_type), NULL) AS services_used,
+                MAX(t.created_at)                                      AS last_txn_date,
+                (array_agg(t.created_at ORDER BY t.created_at DESC))[2] AS second_last_txn_date
+         FROM transactions t
+         JOIN my_custs mc ON mc.id = t.customer_id
+         GROUP BY t.customer_id
+       )
+       SELECT c.*,
               u.name  AS reviewed_by_name,
               au.name AS added_by_name,
               COALESCE(t.total_amount, 0)   AS total_amount,
@@ -140,20 +157,10 @@ router.get('/my', authMiddleware, requireRole('is_employee'), async (req, res) =
               t.services_used,
               t.last_txn_date,
               t.second_last_txn_date
-       FROM customers c
-       LEFT JOIN users u  ON c.reviewed_by = u.id
-       LEFT JOIN users au ON c.added_by    = au.id
-       LEFT JOIN (
-         SELECT customer_id,
-                SUM(amount)                                          AS total_amount,
-                COUNT(*)                                             AS txn_count,
-                array_remove(array_agg(DISTINCT service_type), NULL) AS services_used,
-                MAX(created_at)                                      AS last_txn_date,
-                (array_agg(created_at ORDER BY created_at DESC))[2]  AS second_last_txn_date
-         FROM transactions
-         GROUP BY customer_id
-       ) t ON t.customer_id = c.id
-       WHERE c.added_by = $1
+       FROM my_custs c
+       LEFT JOIN users u     ON c.reviewed_by = u.id
+       LEFT JOIN users au    ON c.added_by    = au.id
+       LEFT JOIN cust_txns t ON t.customer_id = c.id
        ORDER BY c.created_at DESC`,
       [req.user.id]
     )
@@ -251,22 +258,23 @@ router.get('/unverified', authMiddleware, requireRole('is_admin', 'is_superadmin
 // Admin: get all pending customer requests
 router.get('/pending', authMiddleware, requireRole('is_admin', 'is_employee'), async (req, res) => {
   try {
+    const branch = req.user.is_superadmin ? null : (req.user.branch || null)
+    const cacheKey = branch ? `customers:pending:${branch}` : 'customers:pending'
+    const cached = await redis.get(cacheKey)
+    if (cached) return res.json(JSON.parse(cached))
+
     let query = `SELECT c.*, u.name AS added_by_name
        FROM customers c
        LEFT JOIN users u ON c.added_by = u.id
        WHERE c.status = 'pending'`
     const params = []
-    if (!req.user.is_superadmin) {
-      const br = await pool.query('SELECT branch FROM users WHERE id=$1', [req.user.id])
-      const branch = br.rows[0]?.branch
-      if (branch) {
-        params.push(branch)
-        query += ` AND c.branch=$${params.length}`
-      }
+    if (branch) {
+      params.push(branch)
+      query += ` AND c.branch=$${params.length}`
     }
     query += ` ORDER BY c.created_at DESC`
     const r = await pool.query(query, params)
-    await redis.setex('customers:pending', 30, JSON.stringify(r.rows))
+    await redis.setex(cacheKey, 30, JSON.stringify(r.rows))
     res.json(r.rows)
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
@@ -274,56 +282,50 @@ router.get('/pending', authMiddleware, requireRole('is_admin', 'is_employee'), a
 // Admin: get all customers
 router.get('/all', authMiddleware, requireRole('is_admin', 'is_employee'), async (req, res) => {
   try {
-    console.log('\n=== CUSTOMERS/ALL REQUEST ===')
-    console.log('User ID:', req.user.id)
-    console.log('User Name:', req.user.name)
-    console.log('User Email:', req.user.email)
-    console.log('is_superadmin:', req.user.is_superadmin)
-    console.log('is_admin:', req.user.is_admin)
-    console.log('Branch from token:', req.user.branch)
-    
-    let query = `SELECT c.*, u.name AS added_by_name, rv.name AS reviewed_by_name,
-       (SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE customer_id = c.id) as total_amount,
-       (SELECT COUNT(*) FROM transactions WHERE customer_id = c.id) as txn_count,
-       (SELECT array_remove(array_agg(DISTINCT service_type), NULL) FROM transactions WHERE customer_id = c.id) as services_used,
-       (SELECT created_at FROM transactions WHERE customer_id = c.id ORDER BY created_at DESC LIMIT 1) as last_txn_date
-       FROM customers c
-       LEFT JOIN users u  ON c.added_by   = u.id
-       LEFT JOIN users rv ON c.reviewed_by = rv.id`
+    const branch = req.user.is_superadmin ? null : (req.user.branch || null)
+    const cacheKey = req.user.is_superadmin ? 'customers:all' : `customers:all:${branch || 'none'}`
+    const cached = await redis.get(cacheKey)
+    if (cached) return res.json(JSON.parse(cached))
+
     const params = []
-    
-    if (!req.user.is_superadmin) {
-      console.log('User is NOT superadmin - applying branch filter')
-      const br = await pool.query('SELECT branch FROM users WHERE id=$1', [req.user.id])
-      const branch = br.rows[0]?.branch
-      console.log('Branch from database:', branch)
-      
-      if (branch) {
-        params.push(branch)
-        query += ` WHERE c.branch=$${params.length}`
-        console.log('SQL Filter Applied: WHERE c.branch =', branch)
-      } else {
-        console.log('WARNING: No branch found for user!')
-      }
-    } else {
-      console.log('User IS superadmin - NO branch filter applied')
+    let scopeWhere = ''
+    if (!req.user.is_superadmin && branch) {
+      params.push(branch)
+      scopeWhere = `WHERE branch = $1`
     }
-    
-    query += ` ORDER BY c.created_at DESC`
-    console.log('Final SQL:', query)
-    console.log('SQL Params:', params)
-    
-    const r = await pool.query(query, params)
-    console.log('Customers returned:', r.rows.length)
-    r.rows.forEach(c => console.log(`  - ${c.name} (${c.branch})`))
-    console.log('=== END REQUEST ===\n')
-    
-    const cacheKey = req.user.is_superadmin ? 'customers:all' : `customers:all:${req.user.branch}`
+
+    const r = await pool.query(
+      `WITH scoped_custs AS (
+         SELECT * FROM customers ${scopeWhere}
+       ),
+       cust_txns AS (
+         SELECT t.customer_id,
+                COALESCE(SUM(t.amount), 0) AS total_amount,
+                COUNT(*) AS txn_count,
+                array_remove(array_agg(DISTINCT t.service_type), NULL) AS services_used,
+                MAX(t.created_at) AS last_txn_date
+         FROM transactions t
+         JOIN scoped_custs sc ON sc.id = t.customer_id
+         GROUP BY t.customer_id
+       )
+       SELECT c.*, u.name AS added_by_name, rv.name AS reviewed_by_name,
+              COALESCE(ct.total_amount, 0) AS total_amount,
+              COALESCE(ct.txn_count, 0)    AS txn_count,
+              ct.services_used,
+              ct.last_txn_date
+       FROM scoped_custs c
+       LEFT JOIN users u      ON c.added_by    = u.id
+       LEFT JOIN users rv     ON c.reviewed_by = rv.id
+       LEFT JOIN cust_txns ct ON ct.customer_id = c.id
+       ORDER BY c.created_at DESC`,
+      params
+    )
+
     await redis.setex(cacheKey, 60, JSON.stringify(r.rows))
     res.json(r.rows)
-  } catch (err) { 
+  } catch (err) {
     console.error('ERROR in /customers/all:', err.message)
-    res.status(500).json({ error: err.message }) 
+    res.status(500).json({ error: err.message })
   }
 })
 

@@ -120,7 +120,7 @@ export default function Profile({ Sidebar, isAdmin = false }) {
   const navigate = useNavigate()
 
   // Attendance state
-  const dashboardContext = useEmployeeDashboard()
+  const dashboardContext = useEmployeeDashboard({ autoFetch: !isAdmin })
   const dashboardData = dashboardContext?.data
   const forceRefreshDashboard = dashboardContext?.forceRefresh
 
@@ -138,7 +138,7 @@ export default function Profile({ Sidebar, isAdmin = false }) {
   }
 
   const fetchAttendance = () => {
-    if (role === 'employee') {
+    if (role === 'employee' && dashboardData?.attendance === undefined) {
       api('/dashboard/employee/full', { headers: authHeader(role) })
         .then(res => {
           if (res?.attendance !== undefined) setAttData(res.attendance)

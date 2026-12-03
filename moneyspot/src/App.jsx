@@ -100,6 +100,7 @@ import Leads from './pages/employee/Leads'
 import AdminLeads from './pages/admin/Leads'
 import SuperAdminLeads from './pages/superadmin/Leads'
 import EmployeeSidebar from './components/employee/EmployeeSidebar'
+import { EmployeeDashboardProvider } from './hooks/useEmployeeDashboardStore'
 import AdminSidebar from './components/admin/AdminSidebar'
 import EmployeeNotifications from './pages/employee/Notifications'
 import AdminNotifications from './pages/admin/Notifications'
@@ -235,27 +236,38 @@ export default function App() {
         <Route path="/admin/verifications"    element={<AdminRoute><AdminVerifications /></AdminRoute>} />
         <Route path="/admin/branch-transfers" element={<AdminRoute><AdminBranchTransfers /></AdminRoute>} />
 
-        {/* Employee routes */}
-        <Route path="/employee/take-assignment/:id" element={<EmployeeRoute><TakeAssignment /></EmployeeRoute>} />
-        <Route path="/employee/dashboard"    element={<EmployeeRoute><EmployeeDashboard /></EmployeeRoute>} />
-        <Route path="/employee/customer-info"element={<EmployeeRoute><CustomerInfo /></EmployeeRoute>} />
-        <Route path="/employee/add-customer" element={<EmployeeRoute><AddCustomer /></EmployeeRoute>} />
-        <Route path="/employee/customer-reminders" element={<EmployeeRoute><CustomerReminders role="employee" /></EmployeeRoute>} />
-        <Route path="/employee/services"     element={<EmployeeRoute><Services /></EmployeeRoute>} />
-        <Route path="/employee/verifications" element={<EmployeeRoute><EmployeeVerifications /></EmployeeRoute>} />
-        <Route path="/employee/due-dates"     element={<EmployeeRoute><EmployeeDueDates /></EmployeeRoute>} />
-        <Route path="/employee/branch-transfers" element={<EmployeeRoute><EmployeeBranchTransfers /></EmployeeRoute>} />
-        <Route path="/employee/leads"         element={<EmployeeRoute><Leads /></EmployeeRoute>} />
-        <Route path="/employee/attendance"    element={<EmployeeRoute><EmployeeAttendance /></EmployeeRoute>} />
-        <Route path="/employee/reports"       element={<EmployeeRoute><EmployeeReports /></EmployeeRoute>} />
-        <Route path="/employee/notifications"  element={<EmployeeRoute><EmployeeNotifications /></EmployeeRoute>} />
-        <Route path="/employee/pending-payments" element={<EmployeeRoute><PendingPayments role="employee" /></EmployeeRoute>} />
-        <Route path="/employee/profile"       element={<EmployeeRoute><Profile Sidebar={EmployeeSidebar} /></EmployeeRoute>} />
-        <Route path="/employee/branch-transactions" element={<EmployeeRoute><EmployeeTransactions /></EmployeeRoute>} />
-        <Route path="/employee/branch-expenses" element={<EmployeeRoute><EmployeeExpenses /></EmployeeRoute>} />
-        <Route path="/employee/branch-requests" element={<EmployeeRoute><EmployeeRequests /></EmployeeRoute>} />
-        <Route path="/employee/branch-attendance" element={<EmployeeRoute><BranchAttendance /></EmployeeRoute>} />
-        <Route path="/employee/assignment-result/:id" element={<EmployeeRoute><EmployeeAssignmentResult /></EmployeeRoute>} />
+        {/* Employee routes — wrapped in EmployeeDashboardProvider so state & cache survive navigation */}
+        <Route
+          path="/employee/*"
+          element={
+            <EmployeeRoute>
+              <EmployeeDashboardProvider>
+                <Routes>
+                  <Route path="take-assignment/:id" element={<TakeAssignment />} />
+                  <Route path="dashboard"           element={<EmployeeDashboard />} />
+                  <Route path="customer-info"       element={<CustomerInfo />} />
+                  <Route path="add-customer"        element={<AddCustomer />} />
+                  <Route path="customer-reminders"  element={<CustomerReminders role="employee" />} />
+                  <Route path="services"            element={<Services />} />
+                  <Route path="verifications"       element={<EmployeeVerifications />} />
+                  <Route path="due-dates"           element={<EmployeeDueDates />} />
+                  <Route path="branch-transfers"    element={<EmployeeBranchTransfers />} />
+                  <Route path="leads"               element={<Leads />} />
+                  <Route path="attendance"          element={<EmployeeAttendance />} />
+                  <Route path="reports"             element={<EmployeeReports />} />
+                  <Route path="notifications"       element={<EmployeeNotifications />} />
+                  <Route path="pending-payments"    element={<PendingPayments role="employee" />} />
+                  <Route path="profile"             element={<Profile Sidebar={EmployeeSidebar} />} />
+                  <Route path="branch-transactions" element={<EmployeeTransactions />} />
+                  <Route path="branch-expenses"     element={<EmployeeExpenses />} />
+                  <Route path="branch-requests"     element={<EmployeeRequests />} />
+                  <Route path="branch-attendance"   element={<BranchAttendance />} />
+                  <Route path="assignment-result/:id" element={<EmployeeAssignmentResult />} />
+                </Routes>
+              </EmployeeDashboardProvider>
+            </EmployeeRoute>
+          }
+        />
         <Route path="/admin/profile"          element={<AdminRoute><Profile Sidebar={AdminSidebar} isAdmin={true} /></AdminRoute>} />
         
 

@@ -9,6 +9,53 @@ require('jspdf-autotable')
 const router                          = express.Router()
 
 const CACHE_TTL = 120
+const IST_OFFSET_MS = 5.5 * 3600000
+
+const toUtcTimestampParam = (utcMs) => new Date(utcMs).toISOString().slice(0, 23)
+
+const getIstDateBounds = (nowMs = Date.now()) => {
+  const istNow = new Date(nowMs + IST_OFFSET_MS)
+  const y = istNow.getUTCFullYear()
+  const m = istNow.getUTCMonth()
+  const d = istNow.getUTCDate()
+  const dayOfWeek = istNow.getUTCDay() // 0=Sun..6=Sat
+
+  const today = istNow.toISOString().split('T')[0]
+  const yesterday = new Date(istNow.getTime() - 86400000).toISOString().split('T')[0]
+
+  const todayStartMs = Date.UTC(y, m, d) - IST_OFFSET_MS
+  const tomorrowStartMs = todayStartMs + 86400000
+  const yesterdayStartMs = todayStartMs - 86400000
+  const monthStartMs = Date.UTC(y, m, 1) - IST_OFFSET_MS
+  const weekOffsetDays = (dayOfWeek + 6) % 7 // Monday-based week
+  const weekStartMs = todayStartMs - weekOffsetDays * 86400000
+  const earliestMs = Math.min(monthStartMs, yesterdayStartMs, weekStartMs)
+
+  return {
+    today,
+    yesterday,
+    month: m + 1,
+    year: y,
+    todayStart: toUtcTimestampParam(todayStartMs),
+    tomorrowStart: toUtcTimestampParam(tomorrowStartMs),
+    yesterdayStart: toUtcTimestampParam(yesterdayStartMs),
+    monthStart: toUtcTimestampParam(monthStartMs),
+    weekStart: toUtcTimestampParam(weekStartMs),
+    earliestStart: toUtcTimestampParam(earliestMs),
+  }
+}
+
+// Ensure hot composite indexes exist for fast local PostgreSQL & Neon queries
+pool.query(`
+  CREATE INDEX IF NOT EXISTS idx_txn_emp_created ON transactions(employee_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_txn_customer_id ON transactions(customer_id);
+  CREATE INDEX IF NOT EXISTS idx_customers_added_by_created ON customers(added_by, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_customers_branch ON customers(branch);
+  CREATE INDEX IF NOT EXISTS idx_attendance_user_date ON attendance(user_id, date);
+  CREATE INDEX IF NOT EXISTS idx_employee_targets_lookup ON employee_targets(user_id, year, month);
+  CREATE INDEX IF NOT EXISTS idx_pending_payments_branch_created ON pending_payments(branch, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_customer_cards_customer_id ON customer_cards(customer_id);
+`).catch((err) => console.error('Dashboard index init note:', err.message))
 
 const cached = async (key, ttl, fn) => {
   const hit = await redis.get(key)
@@ -1205,59 +1252,71 @@ router.get("/admin/stats", authMiddleware, requireRole("is_admin"), async (req, 
 // ── EMPLOYEE full dashboard stats ────────────────────────────
 router.get('/employee/stats', authMiddleware, requireRole('is_employee'), async (req, res) => {
   try {
-    const uid        = req.user.id
-    const istNow     = new Date(Date.now() + 5.5 * 3600000)
-    const today      = istNow.toISOString().split('T')[0]
-    const monthStart = today.slice(0, 7) + '-01'
-    const yesterday  = new Date(istNow.getTime() - 86400000).toISOString().split('T')[0]
+    const uid    = req.user.id
+    const bounds = getIstDateBounds()
 
-    const key = `dashboard:employee:stats:${uid}:${today}`
+    const key = `dashboard:employee:stats:${uid}:${bounds.today}`
     const data = await cached(key, 60, async () => {
-      const [
-        profileR, txnTodayR, txnMonthR,
-        valTodayR, valMonthR,
-        profTodayR, profMonthR,
-        txnListR, attendR,
-        custAttendedTodayR, custNewTodayR, custTotalR,
-        txnYesterdayR, valYesterdayR,
-      ] = await Promise.all([
+      const [profileR, txnAggR, txnListR, attendR, custAggR] = await Promise.all([
         pool.query('SELECT id,name,email,branch,is_admin,coins,created_at FROM users WHERE id=$1', [uid]),
-        pool.query(`SELECT COUNT(*) FROM transactions WHERE employee_id=$1 AND DATE(created_at + INTERVAL '5 hours 30 minutes')=$2`, [uid, today]),
-        pool.query('SELECT COUNT(*) FROM transactions WHERE employee_id=$1 AND created_at>=$2', [uid, monthStart]),
-        pool.query(`SELECT COALESCE(SUM(amount),0) AS val FROM transactions WHERE employee_id=$1 AND DATE(created_at + INTERVAL '5 hours 30 minutes')=$2`, [uid, today]),
-        pool.query('SELECT COALESCE(SUM(amount),0) AS val FROM transactions WHERE employee_id=$1 AND created_at>=$2', [uid, monthStart]),
-        pool.query(`SELECT COALESCE(SUM(profit),0) AS val FROM transactions WHERE employee_id=$1 AND DATE(created_at + INTERVAL '5 hours 30 minutes')=$2`, [uid, today]),
-        pool.query('SELECT COALESCE(SUM(profit),0) AS val FROM transactions WHERE employee_id=$1 AND created_at>=$2', [uid, monthStart]),
-        pool.query('SELECT * FROM transactions WHERE employee_id=$1 ORDER BY created_at DESC LIMIT 20', [uid]),
-        pool.query('SELECT * FROM attendance WHERE user_id=$1 AND date=$2', [uid, today]),
-        pool.query(`SELECT COUNT(*) FROM (SELECT DISTINCT COALESCE(customer_id::text, cust_name) FROM transactions WHERE employee_id=$1 AND DATE(created_at + INTERVAL '5 hours 30 minutes')=$2) t`, [uid, today]),
-        pool.query(`SELECT COUNT(*) FROM customers WHERE added_by=$1 AND DATE(created_at + INTERVAL '5 hours 30 minutes')=$2`, [uid, today]),
-        pool.query('SELECT COUNT(*) FROM customers WHERE added_by=$1', [uid]),
-        pool.query(`SELECT COUNT(*) FROM transactions WHERE employee_id=$1 AND DATE(created_at + INTERVAL '5 hours 30 minutes')=$2`, [uid, yesterday]),
-        pool.query(`SELECT COALESCE(SUM(amount),0) AS val FROM transactions WHERE employee_id=$1 AND DATE(created_at + INTERVAL '5 hours 30 minutes')=$2`, [uid, yesterday]),
+        pool.query(
+          `SELECT
+             COUNT(*) FILTER (WHERE created_at >= $2 AND created_at < $3) AS txn_today,
+             COUNT(*) FILTER (WHERE created_at >= $5 AND created_at < $3) AS txn_month,
+             COALESCE(SUM(amount) FILTER (WHERE created_at >= $2 AND created_at < $3), 0) AS val_today,
+             COALESCE(SUM(amount) FILTER (WHERE created_at >= $5 AND created_at < $3), 0) AS val_month,
+             COALESCE(SUM(profit) FILTER (WHERE created_at >= $2 AND created_at < $3), 0) AS prof_today,
+             COALESCE(SUM(profit) FILTER (WHERE created_at >= $5 AND created_at < $3), 0) AS prof_month,
+             COUNT(*) FILTER (WHERE created_at >= $4 AND created_at < $2) AS txn_yest,
+             COALESCE(SUM(amount) FILTER (WHERE created_at >= $4 AND created_at < $2), 0) AS val_yest,
+             COUNT(DISTINCT COALESCE(customer_id::text, cust_name))
+               FILTER (WHERE created_at >= $2 AND created_at < $3) AS cust_attended_today
+           FROM transactions
+           WHERE employee_id = $1 AND created_at >= $6`,
+          [uid, bounds.todayStart, bounds.tomorrowStart, bounds.yesterdayStart, bounds.monthStart, bounds.earliestStart]
+        ),
+        pool.query(
+          `SELECT id, created_at, cust_name, cust_pan, service_type, platform, bill_platform,
+                  amount, charges_amount, settled_amount, profit
+           FROM transactions
+           WHERE employee_id=$1
+           ORDER BY created_at DESC LIMIT 20`,
+          [uid]
+        ),
+        pool.query('SELECT id, user_id, date, check_in, check_out, minutes, coins_earned, status FROM attendance WHERE user_id=$1 AND date=$2', [uid, bounds.today]),
+        pool.query(
+          `SELECT
+             COUNT(*) AS cust_total,
+             COUNT(*) FILTER (WHERE created_at >= $2 AND created_at < $3) AS cust_new_today
+           FROM customers
+           WHERE added_by = $1`,
+          [uid, bounds.todayStart, bounds.tomorrowStart]
+        ),
       ])
 
       const att = attendR.rows[0] || null
       const LATE = 9 * 60 + 15
       const isLate = t => { if (!t) return false; const [h,m] = t.split(':').map(Number); return h*60+m > LATE }
 
-      const txnTodayVal = parseInt(txnTodayR.rows[0].count)
-      const txnYestVal  = parseInt(txnYesterdayR.rows[0].count)
-      const valTodayVal = parseFloat(valTodayR.rows[0].val)
-      const valYestVal  = parseFloat(valYesterdayR.rows[0].val)
+      const agg = txnAggR.rows[0] || {}
+      const custAgg = custAggR.rows[0] || {}
+      const txnTodayVal = parseInt(agg.txn_today || 0)
+      const txnYestVal  = parseInt(agg.txn_yest || 0)
+      const valTodayVal = parseFloat(agg.val_today || 0)
+      const valYestVal  = parseFloat(agg.val_yest || 0)
 
       return {
         profile: profileR.rows[0],
         stats: {
           txnToday:          txnTodayVal,
-          txnMonth:          parseInt(txnMonthR.rows[0].count),
+          txnMonth:          parseInt(agg.txn_month || 0),
           valueToday:        valTodayVal,
-          valueMonth:        parseFloat(valMonthR.rows[0].val),
-          profitToday:       parseFloat(profTodayR.rows[0].val),
-          profitMonth:       parseFloat(profMonthR.rows[0].val),
-          custAttendedToday: parseInt(custAttendedTodayR.rows[0].count),
-          custNewToday:      parseInt(custNewTodayR.rows[0].count),
-          custTotal:         parseInt(custTotalR.rows[0].count),
+          valueMonth:        parseFloat(agg.val_month || 0),
+          profitToday:       parseFloat(agg.prof_today || 0),
+          profitMonth:       parseFloat(agg.prof_month || 0),
+          custAttendedToday: parseInt(agg.cust_attended_today || 0),
+          custNewToday:      parseInt(custAgg.cust_new_today || 0),
+          custTotal:         parseInt(custAgg.cust_total || 0),
           txnGrowth:         txnYestVal > 0 ? Math.round((txnTodayVal - txnYestVal) / txnYestVal * 100) : null,
           valueGrowth:       valYestVal > 0 ? Math.round((valTodayVal - valYestVal) / valYestVal * 100) : null,
         },
@@ -1473,74 +1532,145 @@ router.post('/targets', authMiddleware, requireRole('is_admin'), async (req, res
 
 const { evaluateAndAwardTargets, formatDate } = require('../utils/targetEvaluation');
 
-// ── EMPLOYEE full dashboard (single endpoint, replaces 5 separate calls) ──
+// ── EMPLOYEE full dashboard (single endpoint, consolidated indexed queries) ──
 router.get('/employee/full', authMiddleware, requireRole('is_employee'), async (req, res) => {
   try {
-    const uid      = req.user.id
-    const branch   = req.user.branch
-    const istNow   = new Date(Date.now() + 5.5 * 3600000)
-    const today    = istNow.toISOString().split('T')[0]
-    const monthStart = today.slice(0, 7) + '-01'
-    const yesterday  = new Date(istNow.getTime() - 86400000).toISOString().split('T')[0]
+    const uid    = req.user.id
+    const bounds = getIstDateBounds()
 
-    const cacheKey = `dashboard:employee:full:${uid}:${today}`
-    const cached = await redis.get(cacheKey)
-    if (cached) return res.json(JSON.parse(cached))
+    const cacheKey = `dashboard:employee:full:${uid}:${bounds.today}`
+    const hit = await redis.get(cacheKey)
+    if (hit) return res.json(JSON.parse(hit))
 
-    // Run ALL queries in a single Promise.all
+    // Fetch profile first only if branch missing from JWT, otherwise run all 8 queries in parallel
+    let branch = req.user.branch
+    let profileRow = null
+    if (!branch) {
+      const pR = await pool.query('SELECT id,name,email,branch,is_admin,coins,created_at FROM users WHERE id=$1', [uid])
+      profileRow = pR.rows[0] || null
+      branch = profileRow?.branch || ''
+    }
+
     const [
-      profileR, txnTodayR, txnMonthR,
-      valTodayR, valMonthR,
-      profTodayR, profMonthR,
-      txnListR, attendR,
-      custAttendedR, custNewR, custTotalR,
-      txnYestR, valYestR,
+      profileR,
+      txnAggR,
+      txnListR,
+      attendR,
+      custAggR,
       targetR,
       pendingR,
-      dueR1, dueR2,
+      dueR1,
+      dueR2,
       myCustomersR,
     ] = await Promise.all([
-      pool.query('SELECT id,name,email,branch,is_admin,coins,created_at FROM users WHERE id=$1', [uid]),
-      pool.query(`SELECT COUNT(*) FROM transactions WHERE employee_id=$1 AND DATE(created_at + INTERVAL '5 hours 30 minutes')=$2`, [uid, today]),
-      pool.query('SELECT COUNT(*) FROM transactions WHERE employee_id=$1 AND created_at>=$2', [uid, monthStart]),
-      pool.query(`SELECT COALESCE(SUM(amount),0) AS val FROM transactions WHERE employee_id=$1 AND DATE(created_at + INTERVAL '5 hours 30 minutes')=$2`, [uid, today]),
-      pool.query('SELECT COALESCE(SUM(amount),0) AS val FROM transactions WHERE employee_id=$1 AND created_at>=$2', [uid, monthStart]),
-      pool.query(`SELECT COALESCE(SUM(profit),0) AS val FROM transactions WHERE employee_id=$1 AND DATE(created_at + INTERVAL '5 hours 30 minutes')=$2`, [uid, today]),
-      pool.query('SELECT COALESCE(SUM(profit),0) AS val FROM transactions WHERE employee_id=$1 AND created_at>=$2', [uid, monthStart]),
-      pool.query('SELECT * FROM transactions WHERE employee_id=$1 ORDER BY created_at DESC LIMIT 20', [uid]),
-      pool.query('SELECT * FROM attendance WHERE user_id=$1 AND date=$2', [uid, today]),
-      pool.query(`SELECT COUNT(*) FROM (SELECT DISTINCT COALESCE(customer_id::text, cust_name) FROM transactions WHERE employee_id=$1 AND DATE(created_at + INTERVAL '5 hours 30 minutes')=$2) t`, [uid, today]),
-      pool.query(`SELECT COUNT(*) FROM customers WHERE added_by=$1 AND DATE(created_at + INTERVAL '5 hours 30 minutes')=$2`, [uid, today]),
-      pool.query('SELECT COUNT(*) FROM customers WHERE added_by=$1', [uid]),
-      pool.query(`SELECT COUNT(*) FROM transactions WHERE employee_id=$1 AND DATE(created_at + INTERVAL '5 hours 30 minutes')=$2`, [uid, yesterday]),
-      pool.query(`SELECT COALESCE(SUM(amount),0) AS val FROM transactions WHERE employee_id=$1 AND DATE(created_at + INTERVAL '5 hours 30 minutes')=$2`, [uid, yesterday]),
-      pool.query('SELECT daily_target, weekly_target, target_amount as monthly_target FROM employee_targets WHERE user_id=$1 AND month=$2 AND year=$3', [uid, parseInt(today.slice(5,7)), parseInt(today.slice(0,4))]),
-      pool.query('SELECT * FROM pending_payments WHERE branch=$1 ORDER BY created_at DESC', [branch]),
-      pool.query(`SELECT t.id,t.cust_name,t.cust_mobile,t.bill_amount,t.bill_due_date,t.created_at,u.name as added_by,t.category FROM transactions t JOIN users u ON u.id=t.employee_id WHERE u.branch=$1 AND t.bill_due_date IS NOT NULL ORDER BY t.bill_due_date ASC`, [branch]),
-      pool.query(`SELECT cc.id,c.name as cust_name,c.phone as cust_mobile,cc.bank_name,cc.last_4_digits,cc.due_date_day,cc.created_at FROM customer_cards cc JOIN customers c ON c.id=cc.customer_id WHERE c.branch=$1`, [branch]),
-      pool.query(`SELECT c.id,c.name,c.phone,c.pan,c.status,c.created_at,c.branch,COALESCE(t.total_amount,0) AS total_amount,COALESCE(t.txn_count,0) AS txn_count,t.last_txn_date FROM customers c LEFT JOIN (SELECT customer_id,SUM(amount) AS total_amount,COUNT(*) AS txn_count,MAX(created_at) AS last_txn_date FROM transactions GROUP BY customer_id) t ON t.customer_id=c.id WHERE c.added_by=$1 ORDER BY c.created_at DESC`, [uid]),
+      profileRow
+        ? Promise.resolve({ rows: [profileRow] })
+        : pool.query('SELECT id,name,email,branch,is_admin,coins,created_at FROM users WHERE id=$1', [uid]),
+      pool.query(
+        `SELECT
+           COUNT(*) FILTER (WHERE created_at >= $2 AND created_at < $3) AS txn_today,
+           COUNT(*) FILTER (WHERE created_at >= $5 AND created_at < $3) AS txn_month,
+           COALESCE(SUM(amount) FILTER (WHERE created_at >= $2 AND created_at < $3), 0) AS val_today,
+           COALESCE(SUM(amount) FILTER (WHERE created_at >= $6 AND created_at < $3), 0) AS val_week,
+           COALESCE(SUM(amount) FILTER (WHERE created_at >= $5 AND created_at < $3), 0) AS val_month,
+           COALESCE(SUM(profit) FILTER (WHERE created_at >= $2 AND created_at < $3), 0) AS prof_today,
+           COALESCE(SUM(profit) FILTER (WHERE created_at >= $5 AND created_at < $3), 0) AS prof_month,
+           COUNT(*) FILTER (WHERE created_at >= $4 AND created_at < $2) AS txn_yest,
+           COALESCE(SUM(amount) FILTER (WHERE created_at >= $4 AND created_at < $2), 0) AS val_yest,
+           COUNT(DISTINCT COALESCE(customer_id::text, cust_name))
+             FILTER (WHERE created_at >= $2 AND created_at < $3) AS cust_attended_today
+         FROM transactions
+         WHERE employee_id = $1 AND created_at >= $7`,
+        [uid, bounds.todayStart, bounds.tomorrowStart, bounds.yesterdayStart, bounds.monthStart, bounds.weekStart, bounds.earliestStart]
+      ),
+      pool.query(
+        `SELECT id, created_at, cust_name, cust_pan, service_type, platform, bill_platform,
+                amount, charges_amount, settled_amount, profit
+         FROM transactions
+         WHERE employee_id=$1
+         ORDER BY created_at DESC LIMIT 20`,
+        [uid]
+      ),
+      pool.query('SELECT id, user_id, date, check_in, check_out, minutes, coins_earned, status FROM attendance WHERE user_id=$1 AND date=$2', [uid, bounds.today]),
+      pool.query(
+        `SELECT
+           COUNT(*) AS cust_total,
+           COUNT(*) FILTER (WHERE created_at >= $2 AND created_at < $3) AS cust_new_today
+         FROM customers
+         WHERE added_by = $1`,
+        [uid, bounds.todayStart, bounds.tomorrowStart]
+      ),
+      pool.query(
+        'SELECT daily_target, weekly_target, target_amount AS monthly_target FROM employee_targets WHERE user_id=$1 AND month=$2 AND year=$3',
+        [uid, bounds.month, bounds.year]
+      ),
+      branch
+        ? pool.query(
+            'SELECT id, customer_id, cust_mobile, pending_amount, created_at FROM pending_payments WHERE branch=$1 ORDER BY created_at DESC',
+            [branch]
+          )
+        : Promise.resolve({ rows: [] }),
+      branch
+        ? pool.query(
+            `SELECT t.id, t.cust_name, t.cust_mobile, t.bill_amount, t.bill_due_date, t.created_at, t.category
+             FROM transactions t
+             JOIN users u ON u.id = t.employee_id
+             WHERE u.branch=$1 AND t.bill_due_date IS NOT NULL
+             ORDER BY t.bill_due_date ASC`,
+            [branch]
+          )
+        : Promise.resolve({ rows: [] }),
+      branch
+        ? pool.query(
+            `SELECT cc.id, c.name AS cust_name, c.phone AS cust_mobile, cc.bank_name, cc.last_4_digits, cc.due_date_day, cc.created_at
+             FROM customer_cards cc
+             JOIN customers c ON c.id = cc.customer_id
+             WHERE c.branch=$1 AND cc.due_date_day IS NOT NULL`,
+            [branch]
+          )
+        : Promise.resolve({ rows: [] }),
+      pool.query(
+        `WITH my_custs AS (
+           SELECT id, created_at FROM customers WHERE added_by = $1
+         ),
+         cust_txns AS (
+           SELECT t.customer_id, SUM(t.amount) AS total_amount, MAX(t.created_at) AS last_txn_date
+           FROM transactions t
+           JOIN my_custs mc ON mc.id = t.customer_id
+           GROUP BY t.customer_id
+         )
+         SELECT mc.id, mc.created_at,
+                COALESCE(ct.total_amount, 0) AS total_amount,
+                ct.last_txn_date
+         FROM my_custs mc
+         LEFT JOIN cust_txns ct ON ct.customer_id = mc.id`,
+        [uid]
+      ),
     ])
 
     const att = attendR.rows[0] || null
     const LATE = 9 * 60 + 15
     const isLate = t => { if (!t) return false; const [h,m] = t.split(':').map(Number); return h*60+m > LATE }
-    const txnTodayVal = parseInt(txnTodayR.rows[0].count)
-    const txnYestVal  = parseInt(txnYestR.rows[0].count)
-    const valTodayVal = parseFloat(valTodayR.rows[0].val)
-    const valYestVal  = parseFloat(valYestR.rows[0].val)
 
-    // Build targets from DB row (no coin-awarding on dashboard load)
+    const agg = txnAggR.rows[0] || {}
+    const custAgg = custAggR.rows[0] || {}
+    const txnTodayVal = parseInt(agg.txn_today || 0)
+    const txnYestVal  = parseInt(agg.txn_yest || 0)
+    const valTodayVal = parseFloat(agg.val_today || 0)
+    const valWeekVal  = parseFloat(agg.val_week || 0)
+    const valMonthVal = parseFloat(agg.val_month || 0)
+    const valYestVal  = parseFloat(agg.val_yest || 0)
+
     const tRow = targetR.rows[0] || {}
     const targets = {
       daily:   { target: Number(tRow.daily_target  || 0), achieved: valTodayVal },
-      weekly:  { target: Number(tRow.weekly_target || 0), achieved: 0 },
-      monthly: { target: Number(tRow.monthly_target|| 0), achieved: parseFloat(valMonthR.rows[0].val) },
+      weekly:  { target: Number(tRow.weekly_target || 0), achieved: valWeekVal },
+      monthly: { target: Number(tRow.monthly_target|| 0), achieved: valMonthVal },
     }
 
-    // Build due dates
     const todayD = new Date()
-    const cardsAsBills = dueR2.rows.filter(card => card.due_date_day).map(card => {
-      let nextDue = new Date(todayD.getFullYear(), todayD.getMonth(), card.due_date_day)
+    const cardsAsBills = dueR2.rows.map(card => {
+      const nextDue = new Date(todayD.getFullYear(), todayD.getMonth(), card.due_date_day)
       if (nextDue < todayD && todayD.getDate() > card.due_date_day) nextDue.setMonth(nextDue.getMonth() + 1)
       return { id: `card_${card.id}`, cust_name: card.cust_name, cust_mobile: card.cust_mobile, bill_amount: 0, bill_due_date: nextDue.toISOString(), created_at: card.created_at, is_card: true, bank_name: card.bank_name, last_4_digits: card.last_4_digits, category: 'Credit Card' }
     })
@@ -1549,12 +1679,12 @@ router.get('/employee/full', authMiddleware, requireRole('is_employee'), async (
     const result = {
       profile: profileR.rows[0],
       stats: {
-        txnToday: txnTodayVal, txnMonth: parseInt(txnMonthR.rows[0].count),
-        valueToday: valTodayVal, valueMonth: parseFloat(valMonthR.rows[0].val),
-        profitToday: parseFloat(profTodayR.rows[0].val), profitMonth: parseFloat(profMonthR.rows[0].val),
-        custAttendedToday: parseInt(custAttendedR.rows[0].count),
-        custNewToday: parseInt(custNewR.rows[0].count),
-        custTotal: parseInt(custTotalR.rows[0].count),
+        txnToday: txnTodayVal, txnMonth: parseInt(agg.txn_month || 0),
+        valueToday: valTodayVal, valueMonth: valMonthVal,
+        profitToday: parseFloat(agg.prof_today || 0), profitMonth: parseFloat(agg.prof_month || 0),
+        custAttendedToday: parseInt(agg.cust_attended_today || 0),
+        custNewToday: parseInt(custAgg.cust_new_today || 0),
+        custTotal: parseInt(custAgg.cust_total || 0),
         txnGrowth:   txnYestVal > 0 ? Math.round((txnTodayVal - txnYestVal) / txnYestVal * 100) : null,
         valueGrowth: valYestVal > 0 ? Math.round((valTodayVal - valYestVal) / valYestVal * 100) : null,
       },

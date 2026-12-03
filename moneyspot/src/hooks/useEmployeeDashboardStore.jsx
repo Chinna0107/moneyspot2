@@ -1,69 +1,119 @@
 import { createContext, useContext, useRef, useState, useCallback, useEffect } from 'react'
 import { api } from '../utils/api'
-import { getTokenByRole } from '../utils/tokenUtils'
+import { getTokenByRole, getUserByRole } from '../utils/tokenUtils'
 
-const CACHE_KEY = 'emp_dashboard_v1'
-const STALE_MS  = 5 * 60 * 1000   // data older than 5min triggers background refresh
+const CACHE_PREFIX = 'emp_dashboard_v2'
+const STALE_MS = 2 * 60 * 1000 // background-refresh when cached data is older than 2 min
 
 const Ctx = createContext(null)
 
-const auth = () => ({ Authorization: `Bearer ${getTokenByRole('employee') || getTokenByRole('admin')}` })
+const getEmployeeToken = () => getTokenByRole('employee') || getTokenByRole('admin')
 
-function readCache() {
-  try {
-    const raw = sessionStorage.getItem(CACHE_KEY)
-    if (!raw) return null
-    const { data, ts } = JSON.parse(raw)
-    return { data, ts }
-  } catch { return null }
+const getCacheKey = () => {
+  const user = getUserByRole('employee') || getUserByRole('admin')
+  const uid = user?.id || 'anon'
+  return `${CACHE_PREFIX}_${uid}`
 }
 
-function writeCache(data) {
-  try { sessionStorage.setItem(CACHE_KEY, JSON.stringify({ data, ts: Date.now() })) } catch {}
+function readCache(cacheKey) {
+  try {
+    const raw = sessionStorage.getItem(cacheKey)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return parsed?.data ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function writeCache(cacheKey, data) {
+  try {
+    sessionStorage.setItem(cacheKey, JSON.stringify({ data, ts: Date.now() }))
+  } catch {}
+}
+
+function useEmployeeDashboardState(enabled = true) {
+  const cacheKey = getCacheKey()
+  const initialCache = enabled ? readCache(cacheKey) : null
+
+  const [data, setData] = useState(initialCache?.data ?? null)
+  const [loading, setLoading] = useState(enabled ? !initialCache?.data : false)
+  const [refreshing, setRefreshing] = useState(false)
+  const [error, setError] = useState('')
+
+  const fetchingRef = useRef(false)
+  const dataRef = useRef(initialCache?.data ?? null)
+
+  const fetchAll = useCallback(async (force = false) => {
+    if (!enabled || fetchingRef.current) return null
+
+    const token = getEmployeeToken()
+    if (!token) {
+      setLoading(false)
+      setRefreshing(false)
+      setError('Session expired. Please log in again.')
+      return null
+    }
+
+    const activeKey = getCacheKey()
+    const hit = readCache(activeKey)
+    if (!force && hit && Date.now() - hit.ts < STALE_MS) {
+      if (!dataRef.current) {
+        dataRef.current = hit.data
+        setData(hit.data)
+      }
+      setLoading(false)
+      return hit.data
+    }
+
+    fetchingRef.current = true
+    setError('')
+    if (!hit?.data && !dataRef.current) {
+      setLoading(true)
+    } else {
+      setRefreshing(true)
+    }
+
+    try {
+      const result = await api('/dashboard/employee/full', {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      dataRef.current = result
+      setData(result)
+      writeCache(activeKey, result)
+      return result
+    } catch (err) {
+      setError(err?.message || 'Failed to load dashboard data')
+      return null
+    } finally {
+      setLoading(false)
+      setRefreshing(false)
+      fetchingRef.current = false
+    }
+  }, [enabled])
+
+  useEffect(() => {
+    if (enabled) fetchAll()
+  }, [enabled, fetchAll])
+
+  const forceRefresh = useCallback(async () => {
+    try {
+      sessionStorage.removeItem(getCacheKey())
+    } catch {}
+    return fetchAll(true)
+  }, [fetchAll])
+
+  return { data, loading, refreshing, error, forceRefresh }
 }
 
 export function EmployeeDashboardProvider({ children }) {
-  const cached = readCache()
-  const [data, setData]       = useState(cached?.data ?? null)
-  const [loading, setLoading] = useState(!cached?.data)
-  const fetchingRef           = useRef(false)
-
-  const fetchAll = useCallback(async (force = false) => {
-    if (fetchingRef.current) return
-    const hit = readCache()
-    if (!force && hit && Date.now() - hit.ts < STALE_MS) return
-
-    fetchingRef.current = true
-    if (!hit?.data) setLoading(true)
-
-    try {
-      // Single API call — backend merges everything into one response
-      const result = await api('/dashboard/employee/full', { headers: auth() })
-      setData(result)
-      writeCache(result)
-    } catch {}
-
-    setLoading(false)
-    fetchingRef.current = false
-  }, [])
-
-  // fetch on mount (uses cache if fresh, background-refreshes if stale)
-  useEffect(() => { fetchAll() }, [fetchAll])
-
-  const forceRefresh = useCallback(() => {
-    sessionStorage.removeItem(CACHE_KEY)
-    fetchAll(true)
-  }, [fetchAll])
-
-  return (
-    <Ctx.Provider value={{ data, loading, forceRefresh }}>
-      {children}
-    </Ctx.Provider>
-  )
+  const state = useEmployeeDashboardState(true)
+  return <Ctx.Provider value={state}>{children}</Ctx.Provider>
 }
 
-export function useEmployeeDashboard() {
+export function useEmployeeDashboard({ autoFetch = true } = {}) {
   const ctx = useContext(Ctx)
-  if (!ctx) return { data: null, loading: true, forceRefresh: () => {} }
-  return ctx
+  // Standalone fallback if rendered outside EmployeeDashboardProvider (never hangs on loading: true)
+  const fallback = useEmployeeDashboardState(!ctx && autoFetch)
+  return ctx || fallback
 }

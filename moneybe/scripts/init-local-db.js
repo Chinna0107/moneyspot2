@@ -134,6 +134,19 @@ const EXTRA_SCHEMA_SQL = `
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   );
 
+  -- Extra columns on transactions
+  ALTER TABLE transactions ADD COLUMN IF NOT EXISTS bill_due_date DATE;
+
+  -- Performance indexes for fast local PostgreSQL dashboard queries
+  CREATE INDEX IF NOT EXISTS idx_txn_emp_created ON transactions(employee_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_txn_customer_id ON transactions(customer_id);
+  CREATE INDEX IF NOT EXISTS idx_customers_added_by_created ON customers(added_by, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_customers_branch ON customers(branch);
+  CREATE INDEX IF NOT EXISTS idx_attendance_user_date ON attendance(user_id, date);
+  CREATE INDEX IF NOT EXISTS idx_employee_targets_lookup ON employee_targets(user_id, year, month);
+  CREATE INDEX IF NOT EXISTS idx_pending_payments_branch_created ON pending_payments(branch, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_customer_cards_customer_id ON customer_cards(customer_id);
+
   -- Assignments & tests
   CREATE TABLE IF NOT EXISTS assignments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

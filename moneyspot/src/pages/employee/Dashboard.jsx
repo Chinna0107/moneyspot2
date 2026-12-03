@@ -87,21 +87,15 @@ const DonutChart = ({ pct, title, subtitle, color, isZero }) => {
 
 export default function EmployeeDashboard() {
   const navigate = useNavigate()
-  const { data, loading, forceRefresh } = useEmployeeDashboard()
+  const { data, loading, refreshing, error, forceRefresh } = useEmployeeDashboard()
   const [attMsg, setAttMsg]       = useState('')
   const [attErr, setAttErr]       = useState('')
   const [attLoading, setAttLoading] = useState(false)
-  const [greeting, setGreeting]   = useState('')
 
-  const [targetData, setTargetData] = useState(null)
-
-  useEffect(() => {
+  const greeting = useMemo(() => {
     const h = new Date().getHours()
-    setGreeting(h < 12 ? 'Good Morning' : h < 17 ? 'Good Afternoon' : 'Good Evening')
+    return h < 12 ? 'Good Morning' : h < 17 ? 'Good Afternoon' : 'Good Evening'
   }, [])
-
-  // sync targetData when store data arrives
-  useEffect(() => { if (data?.targets) setTargetData(data.targets) }, [data?.targets])
 
   const refetch = forceRefresh
 
@@ -110,15 +104,16 @@ export default function EmployeeDashboard() {
     try {
       const r = await api('/dashboard/attendance/mark', { method: 'POST', headers: auth(), body: JSON.stringify({ type }) })
       setAttMsg(r.coinsEarned > 0 ? `${r.message} 🪙 +${r.coinsEarned} coins!` : r.message)
-      forceRefresh()
+      await forceRefresh()
     } catch (e) { setAttErr(e.message) }
     setAttLoading(false)
   }
 
-  const profile = data?.profile     ?? {}
-  const s       = data?.stats       ?? {}
-  const txns    = data?.transactions ?? []
-  const att     = data?.attendance  ?? null
+  const profile    = data?.profile     ?? {}
+  const s          = data?.stats       ?? {}
+  const txns       = data?.transactions ?? []
+  const att        = data?.attendance  ?? null
+  const targetData = data?.targets     ?? null
 
   // --- Calculations for Modules (memoized to avoid re-running on every render) ---
   const pendingStats = useMemo(() => {
@@ -216,12 +211,27 @@ export default function EmployeeDashboard() {
               </div>
             </div>
             <div className="ed-hero-actions">
-              <button className="ed-refresh-btn" onClick={refetch} title="Refresh Dashboard"><MdRefresh size={18} /></button>
+              <button
+                className="ed-refresh-btn"
+                onClick={refetch}
+                disabled={refreshing || loading}
+                title="Refresh Dashboard"
+              >
+                <MdRefresh size={18} style={refreshing ? { animation: 'spin 0.8s linear infinite' } : undefined} />
+              </button>
               <div className="ed-coins-pill" style={{ cursor: 'pointer' }} onClick={() => navigate('/employee/profile')} title="View & Redeem Coins">
                 🪙 {loading ? '...' : fmt(profile.coins ?? 0)} coins
               </div>
             </div>
           </div>
+          {error && (
+            <div style={{ marginTop: 14, padding: '10px 14px', borderRadius: 10, background: 'rgba(239,68,68,0.18)', border: '1px solid rgba(254,202,202,0.45)', color: '#fff', fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <span>⚠️ {error}</span>
+              <button type="button" onClick={refetch} style={{ background: '#fff', color: '#991b1b', border: 'none', borderRadius: 6, padding: '4px 12px', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}>
+                Retry
+              </button>
+            </div>
+          )}
 
           {/* Quick Operations Strip */}
           <div style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid rgba(255,255,255,0.1)', display: 'flex', gap: 10, flexWrap: 'wrap' }}>

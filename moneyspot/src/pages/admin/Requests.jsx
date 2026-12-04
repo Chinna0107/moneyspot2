@@ -3,6 +3,7 @@ import AdminSidebar from '../../components/admin/AdminSidebar'
 import { useCustomerRequests } from '../../hooks/useCustomers'
 import { api } from '../../utils/api'
 import { getTokenByRole } from '../../utils/tokenUtils'
+import { resolveFileUrl, isPdfUrl } from '../../utils/fileUrl'
 import '../../pages/dashboard.css'
 import './Requests.css'
 
@@ -104,7 +105,7 @@ export default function Requests() {
                             <td>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                 {c.profile_image_url ? (
-                                  <img src={c.profile_image_url.startsWith('http') || c.profile_image_url.startsWith('data:image') ? c.profile_image_url : `data:image/jpeg;base64,${c.profile_image_url}`} alt="" style={{ width: 32, height: 32, borderRadius: '50%', objectFit: 'cover' }} />
+                                  <img src={c.profile_image_url.startsWith('http') || c.profile_image_url.startsWith('/files/') || c.profile_image_url.startsWith('/api/files/') || c.profile_image_url.startsWith('data:image') ? resolveFileUrl(c.profile_image_url) : `data:image/jpeg;base64,${c.profile_image_url}`} alt="" style={{ width: 32, height: 32, borderRadius: '50%', objectFit: 'cover' }} />
                                 ) : (
                                   <div style={{ width: 32, height: 32, borderRadius: '50%', background: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14 }}>👤</div>
                                 )}
@@ -239,10 +240,10 @@ export default function Requests() {
                             </td>
                             <td>
                               <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                                {l.aadhar_url    && <a href={l.aadhar_url}    target="_blank" rel="noopener noreferrer" className="req-doc-btn">🪪 Aadhar</a>}
-                                {l.pan_url       && <a href={l.pan_url}       target="_blank" rel="noopener noreferrer" className="req-doc-btn">🆔 PAN</a>}
-                                {l.bank_stmt_url && <a href={l.bank_stmt_url} target="_blank" rel="noopener noreferrer" className="req-doc-btn">📊 Bank</a>}
-                                {l.payslip_url   && <a href={l.payslip_url}   target="_blank" rel="noopener noreferrer" className="req-doc-btn">📄 Payslip</a>}
+                                {l.aadhar_url    && <a href={resolveFileUrl(l.aadhar_url)}    target="_blank" rel="noopener noreferrer" className="req-doc-btn">🪪 Aadhar</a>}
+                                {l.pan_url       && <a href={resolveFileUrl(l.pan_url)}       target="_blank" rel="noopener noreferrer" className="req-doc-btn">🆔 PAN</a>}
+                                {l.bank_stmt_url && <a href={resolveFileUrl(l.bank_stmt_url)} target="_blank" rel="noopener noreferrer" className="req-doc-btn">📊 Bank</a>}
+                                {l.payslip_url   && <a href={resolveFileUrl(l.payslip_url)}   target="_blank" rel="noopener noreferrer" className="req-doc-btn">📄 Payslip</a>}
                                 {!l.aadhar_url && !l.pan_url && !l.bank_stmt_url && !l.payslip_url && <span className="req-no-doc">None</span>}
                               </div>
                             </td>
@@ -264,17 +265,44 @@ export default function Requests() {
         </div>
       </div>
 
-      {lightbox && (
-        <div className="req-lightbox" onClick={() => setLightbox(null)}>
-          <div className="req-lightbox-box" onClick={e => e.stopPropagation()}>
-            <div className="req-lightbox-header">
-              <span>{lightbox.label}</span>
-              <button onClick={() => setLightbox(null)}>✕</button>
+      {lightbox && (() => {
+        const docUrl = resolveFileUrl(lightbox.url)
+        return (
+          <div className="req-lightbox" onClick={() => setLightbox(null)}>
+            <div className="req-lightbox-box" onClick={e => e.stopPropagation()}>
+              <div className="req-lightbox-header">
+                <span>{lightbox.label}</span>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <a href={docUrl} target="_blank" rel="noopener noreferrer"
+                    style={{ fontSize: 12, color: '#fff', textDecoration: 'underline', fontWeight: 600 }}>
+                    Open ↗
+                  </a>
+                  <button onClick={() => setLightbox(null)}>✕</button>
+                </div>
+              </div>
+              {isPdfUrl(docUrl) ? (
+                <iframe src={docUrl} title={lightbox.label} style={{ width: '100%', height: '70vh', border: 'none', background: '#fff' }} />
+              ) : (
+                <img
+                  src={docUrl}
+                  alt={lightbox.label}
+                  className="req-lightbox-img"
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none'
+                    const msg = e.currentTarget.nextElementSibling
+                    if (msg) msg.style.display = 'block'
+                  }}
+                />
+              )}
+              <div style={{ display: 'none', padding: 28, textAlign: 'center', color: '#dc2626', fontSize: 13 }}>
+                ⚠️ Unable to load preview from S3. Try clicking{' '}
+                <a href={docUrl} target="_blank" rel="noopener noreferrer" style={{ color: '#402070', fontWeight: 700 }}>Open ↗</a>{' '}
+                or verify IAM `s3:GetObject` permission on bucket `moneyspotfintech`.
+              </div>
             </div>
-            <img src={lightbox.url} alt={lightbox.label} className="req-lightbox-img" />
           </div>
-        </div>
-      )}
+        )
+      })()}
     </div>
   )
 }

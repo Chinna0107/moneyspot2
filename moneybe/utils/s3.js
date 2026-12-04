@@ -119,11 +119,23 @@ const encodeKeyPath = (key) =>
     .map((segment) => encodeURIComponent(segment))
     .join('/')
 
+const isLocalOrigin = (url = '') =>
+  /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/i.test(String(url).trim())
+
 const getPublicBaseUrl = (req) => {
   const configured = (process.env.BACKEND_URL || '').trim().replace(/\/+$/, '')
-  if (configured) return configured
-  if (!req) return ''
-  return `${req.protocol}://${req.get('host')}`.replace(/\/+$/, '')
+  if (req) {
+    const forwardedHost = (req.get('x-forwarded-host') || '').split(',')[0].trim()
+    const host = forwardedHost || (req.get('host') || '').trim()
+    const proto = (req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim()
+    const reqOrigin = host ? `${proto}://${host}`.replace(/\/+$/, '') : ''
+
+    // Ignore localhost BACKEND_URL when the incoming request arrived via a public host/domain
+    if (reqOrigin && (!configured || (isLocalOrigin(configured) && !isLocalOrigin(reqOrigin)))) {
+      return reqOrigin
+    }
+  }
+  return configured
 }
 
 const buildFileUrl = (req, key) => {
@@ -132,7 +144,7 @@ const buildFileUrl = (req, key) => {
     return `${customPublicUrl}/${encodeKeyPath(key)}`
   }
   const baseUrl = getPublicBaseUrl(req)
-  return baseUrl ? `${baseUrl}/files/${encodeKeyPath(key)}` : `/files/${encodeKeyPath(key)}`
+  return baseUrl ? `${baseUrl}/api/files/${encodeKeyPath(key)}` : `/api/files/${encodeKeyPath(key)}`
 }
 
 const buildObjectKey = (folder, fieldname, originalname, mimetype) => {
@@ -170,10 +182,12 @@ const extractKeyFromUrl = (urlOrKey) => {
       ? value
       : new URL(value).pathname
 
-    const filesIdx = pathname.indexOf('/files/')
-    if (filesIdx !== -1) {
-      const encodedKey = pathname.slice(filesIdx + '/files/'.length)
-      return sanitizeKey(decodeURIComponent(encodedKey))
+    for (const marker of ['/api/files/', '/upload/files/', '/files/']) {
+      const idx = pathname.indexOf(marker)
+      if (idx !== -1) {
+        const encodedKey = pathname.slice(idx + marker.length)
+        return sanitizeKey(decodeURIComponent(encodedKey))
+      }
     }
 
     const customPublicUrl = (process.env.AWS_S3_PUBLIC_URL || '').trim().replace(/\/+$/, '')
@@ -308,6 +322,8 @@ const serveS3File = async (req, res) => {
     if (serveMode === 'presigned') {
       const { url } = await getPresignedFileUrl(key, { download })
       res.set('Cache-Control', 'private, max-age=300')
+      res.set('Cross-Origin-Resource-Policy', 'cross-origin')
+      res.set('Access-Control-Allow-Origin', '*')
       return res.redirect(302, url)
     }
 
@@ -328,6 +344,8 @@ const serveS3File = async (req, res) => {
     if (s3Obj.LastModified) res.set('Last-Modified', s3Obj.LastModified.toUTCString())
     res.set('Cache-Control', 'public, max-age=31536000, immutable')
     res.set('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="${filename}"`)
+    res.set('Cross-Origin-Resource-Policy', 'cross-origin')
+    res.set('Access-Control-Allow-Origin', '*')
     res.set('X-Content-Type-Options', 'nosniff')
 
     if (!s3Obj.Body) {

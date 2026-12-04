@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react'
 import { apiUpload } from '../../utils/api'
 import { getCurrentToken } from '../../utils/tokenUtils'
+import { resolveFileUrl, isPdfUrl } from '../../utils/fileUrl'
 
 /**
  * S3Upload — reusable file upload component backed by AWS S3
@@ -46,22 +47,23 @@ export default function S3Upload({
     setError('')
   }
 
+  const resolvedValue = resolveFileUrl(value)
   // Determine if the value is an image or PDF (supports URLs with query strings)
-  const isImage = value && /\.(jpg|jpeg|png|webp)(\?.*)?$/i.test(value)
-  const isPdf   = value && /\.pdf(\?.*)?$/i.test(value)
+  const isImage = resolvedValue && /\.(jpg|jpeg|png|webp)(\?.*)?$/i.test(resolvedValue)
+  const isPdf   = resolvedValue && isPdfUrl(resolvedValue)
 
   return (
     <div style={{ marginBottom: 0 }}>
       {/* If a file is already uploaded, show preview */}
-      {value ? (
+      {resolvedValue ? (
         <div style={{
           display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px',
           background: '#f0fdf4', borderRadius: 10, border: '1.5px solid #bbf7d0',
         }}>
           {isImage && (
-            <a href={value} target="_blank" rel="noopener noreferrer"
+            <a href={resolvedValue} target="_blank" rel="noopener noreferrer"
               style={{ flexShrink: 0 }}>
-              <img src={value} alt={label}
+              <img src={resolvedValue} alt={label}
                 style={{ width: 40, height: 40, borderRadius: 6, objectFit: 'cover', border: '1px solid #d1d5db' }} />
             </a>
           )}
@@ -75,7 +77,7 @@ export default function S3Upload({
             <div style={{ fontSize: 12, fontWeight: 700, color: '#059669' }}>
               {icon} {label} uploaded
             </div>
-            <a href={value} target="_blank" rel="noopener noreferrer"
+            <a href={resolvedValue} target="_blank" rel="noopener noreferrer"
               style={{ fontSize: 11, color: '#6b7280', textDecoration: 'underline', wordBreak: 'break-all' }}>
               View file ↗
             </a>

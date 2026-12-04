@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { useCustomerProfile, useCustomerTransactions } from '../../hooks/useCustomerAuth'
 import CustomerSidebar from '../../components/customer/CustomerSidebar'
 import CustomerHeader from '../../components/shared/CustomerHeader'
+import { resolveFileUrl, isPdfUrl } from '../../utils/fileUrl'
 import { SkeletonCard, SkeletonLine } from '../../components/customer/Skeleton'
 import '../../components/customer/CustomerSidebar.css'
 
@@ -168,7 +169,7 @@ export default function CustomerKYC() {
               <div className="cust-card-body">
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 20 }}>
                   {docs.map(d => {
-                    const url = profile?.[d.key]
+                    const url = resolveFileUrl(profile?.[d.key])
                     return (
                       <div key={d.key} style={{ background: '#f8fafc', border: '1.5px solid #e2e8f0', borderRadius: 14, padding: 14, display: 'flex', flexDirection: 'column' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, fontWeight: 700, fontSize: 13, color: '#1e293b' }}>
@@ -180,13 +181,17 @@ export default function CustomerKYC() {
                             onClick={() => setLightbox(url)}
                             style={{ flex: 1, minHeight: 140, borderRadius: 10, overflow: 'hidden', cursor: 'pointer', border: '1px solid #cbd5e1', position: 'relative', background: '#000' }}
                           >
-                            <img
-                              src={url}
-                              alt={d.label}
-                              style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: 0.95, transition: 'transform 0.2s' }}
-                              onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.04)'}
-                              onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
-                            />
+                            {isPdfUrl(url) ? (
+                              <div style={{ height: 140, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 700 }}>📄 View PDF</div>
+                            ) : (
+                              <img
+                                src={url}
+                                alt={d.label}
+                                style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: 0.95, transition: 'transform 0.2s' }}
+                                onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.04)'}
+                                onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
+                              />
+                            )}
                             <div style={{ position: 'absolute', bottom: 6, right: 6, background: 'rgba(0,0,0,0.6)', color: '#fff', padding: '2px 8px', borderRadius: 4, fontSize: 10, fontWeight: 700 }}>
                               🔍 Click to Zoom
                             </div>
@@ -220,7 +225,11 @@ export default function CustomerKYC() {
               >
                 ✕
               </button>
-              <img src={lightbox} alt="Preview" style={{ maxWidth: '100%', maxHeight: '80vh', borderRadius: 12, boxShadow: '0 20px 50px rgba(0,0,0,0.5)' }} />
+              {isPdfUrl(lightbox) ? (
+                <iframe src={lightbox} title="Document Preview" style={{ width: '75vw', maxWidth: 800, height: '80vh', border: 'none', borderRadius: 12, background: '#fff' }} />
+              ) : (
+                <img src={lightbox} alt="Preview" style={{ maxWidth: '100%', maxHeight: '80vh', borderRadius: 12, boxShadow: '0 20px 50px rgba(0,0,0,0.5)' }} />
+              )}
             </div>
           </div>
         )}

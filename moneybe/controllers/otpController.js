@@ -104,53 +104,71 @@ exports.verifyMobileOtp = async (req, res) => {
   }
 };
 
-// --- Email OTP (MSG91 HTTP API) ---
+// --- Email OTP (MSG91 HTTP API with SMTP fallback) ---
 exports.sendEmailOtp = async (req, res) => {
   try {
     const { email } = req.body;
-    if (!email) return res.status(400).json({ success: false, message: 'Email is required' });
+    if (!email) return res.status(400).json({ success: false, error: 'Email is required', message: 'Email is required' });
 
-    // Generate a 6-digit OTP
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     otpStore[email] = otp;
 
     const authKey = process.env.MSG91_AUTH_KEY;
-    if (!authKey) {
-      console.log(`[Email STUB] MSG91 Auth Key not set. OTP for ${email} is ${otp}`);
-      return res.json({ success: true, message: 'OTP sent (Logged to console because Auth Key is not configured)' });
+    const senderEmail = process.env.MSG91_FROM_EMAIL || process.env.SMTP_USER || process.env.EMAIL_USER || 'no-reply@login.moneyspotfintech.com';
+    const domain = process.env.MSG91_EMAIL_DOMAIN || senderEmail.split('@')[1] || 'login.moneyspotfintech.com';
+    const emailTemplateId = process.env.MSG91_EMAIL_TEMPLATE_ID;
+
+    if (authKey && emailTemplateId) {
+      try {
+        const payload = {
+          recipients: [
+            {
+              to: [{ email }],
+              variables: { otp, OTP: otp, code: otp, VAR1: otp },
+            },
+          ],
+          from: { email: senderEmail, name: 'MoneySpot' },
+          domain,
+          template_id: emailTemplateId,
+        };
+
+        await axios.post('https://control.msg91.com/api/v5/email/send', payload, {
+          headers: {
+            authkey: authKey,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+        });
+        console.log(`[MSG91 Email] Sent OTP to ${email}`);
+        return res.json({ success: true, message: 'Email OTP sent successfully' });
+      } catch (msg91Err) {
+        console.warn('MSG91 Email API failed, falling back to SMTP:', msg91Err.response?.data || msg91Err.message);
+      }
     }
 
-    const senderEmail = process.env.SMTP_USER || process.env.EMAIL_USER || 'emailer@login.moneyspotfintech.com';
-    // Extract domain from sender email for MSG91
-    const domain = senderEmail.split('@')[1] || 'login.moneyspotfintech.com';
+    if (process.env.SMTP_USER && process.env.SMTP_PASS) {
+      await transporter.sendMail({
+        from: `"MoneySpot" <${senderEmail}>`,
+        to: email,
+        subject: 'Your MoneySpot Verification OTP',
+        text: `Your MoneySpot verification OTP is ${otp}. It is valid for 10 minutes.`,
+        html: `<div style="font-family:Arial,sans-serif;padding:20px;max-width:480px;border:1px solid #e2e8f0;border-radius:12px;">
+          <h2 style="color:#402070;margin:0 0 12px;">MoneySpot Verification</h2>
+          <p style="color:#334155;font-size:14px;">Use the OTP below to verify your email address:</p>
+          <div style="font-size:28px;font-weight:800;letter-spacing:6px;color:#402070;background:#f8fafc;padding:14px;text-align:center;border-radius:8px;margin:16px 0;">${otp}</div>
+          <p style="color:#64748b;font-size:12px;margin:0;">If you did not request this OTP, please ignore this email.</p>
+        </div>`,
+      });
+      console.log(`[SMTP Email] Sent OTP to ${email}`);
+      return res.json({ success: true, message: 'Email OTP sent successfully' });
+    }
 
-    const payload = {
-      to: [{ email: email }],
-      from: { email: senderEmail, name: "MoneySpot" },
-      domain: domain,
-      template_id: "moneyspot_otp",
-      // Include multiple case variations to ensure it matches the template variable name
-      variables: {
-        otp: otp,
-        OTP: otp,
-        code: otp,
-        VAR1: otp
-      }
-    };
-
-    const response = await axios.post('https://control.msg91.com/api/v5/email/send', payload, {
-      headers: {
-        'authkey': authKey,
-        'Content-Type': 'application/json',
-        'Accept': 'application/json'
-      }
-    });
-
-    console.log(`[MSG91 Email] Sent OTP to ${email}`);
-    res.json({ success: true, message: 'Email OTP sent successfully via MSG91 HTTP API' });
+    console.log(`[Email STUB] No email provider configured. OTP for ${email} is ${otp}`);
+    return res.json({ success: true, message: 'OTP generated (no SMTP configured)' });
   } catch (error) {
     console.error('Email Send OTP Error:', error.response?.data || error.message);
-    res.status(500).json({ success: false, message: 'Failed to send Email OTP' });
+    const errMsg = error.response?.data?.message || error.message || 'Failed to send Email OTP';
+    res.status(500).json({ success: false, error: errMsg, message: errMsg });
   }
 };
 

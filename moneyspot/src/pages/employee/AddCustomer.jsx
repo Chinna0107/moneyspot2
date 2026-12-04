@@ -2,9 +2,10 @@ import React, { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import EmployeeSidebar from '../../components/employee/EmployeeSidebar'
 import { useAddCustomer, useMyCustomers } from '../../hooks/useCustomers'
-import { getUserByRole, getTokenByRole } from '../../utils/tokenUtils'
+import { getUserByRole, getTokenByRole, getCurrentToken } from '../../utils/tokenUtils'
 import { api } from '../../utils/api'
 import config from '../../config'
+import { resolveFileUrl, isPdfUrl } from '../../utils/fileUrl'
 import { MdVerifiedUser, MdCheckCircle, MdError, MdCloudUpload } from 'react-icons/md'
 import '../../pages/dashboard.css'
 import './AddCustomer.css'
@@ -18,17 +19,49 @@ const empty = {
   address: ''
 }
 
+const extractErrMsg = (data, fallback = 'Request failed') => {
+  if (!data) return fallback
+  if (typeof data === 'string') return data
+  if (typeof data.error === 'string' && data.error.trim()) return data.error
+  if (data.error && typeof data.error === 'object' && typeof data.error.message === 'string') return data.error.message
+  if (typeof data.message === 'string' && data.message.trim()) return data.message
+  if (data.data && typeof data.data.message === 'string') return data.data.message
+  return fallback
+}
+
 const ImgField = ({ label, icon, field, value, onChange }) => {
   const [uploading, setUploading] = useState(false)
-  const token = getTokenByRole('employee') || getTokenByRole('admin')
+  const [localPreview, setLocalPreview] = useState('')
+  const [localIsPdf, setLocalIsPdf] = useState(false)
+  const [previewErr, setPreviewErr] = useState(false)
+  const [uploadErr, setUploadErr] = useState('')
+  const token = getTokenByRole('employee') || getTokenByRole('admin') || getCurrentToken()
+
+  useEffect(() => {
+    return () => {
+      if (localPreview && localPreview.startsWith('blob:')) {
+        URL.revokeObjectURL(localPreview)
+      }
+    }
+  }, [localPreview])
 
   const handleFile = async (e) => {
     const file = e.target.files[0]
     if (!file) return
+    setUploadErr('')
+    setPreviewErr(false)
+    const isPdfFile = file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
+    setLocalIsPdf(isPdfFile)
+    if (!isPdfFile) {
+      setLocalPreview(URL.createObjectURL(file))
+    } else {
+      setLocalPreview('')
+    }
+
     setUploading(true)
     try {
       const fd = new FormData()
-      const key = field.replace('_url', '').replace('aadhar_img', 'aadhar_img').replace('pan_img', 'pan_img').replace('card_front_img', 'card_front_img')
+      const key = field.replace('_url', '')
       fd.append(key, file)
       const res = await fetch(`${config.API_URL}/customers/upload-kyc`, {
         method: 'POST',
@@ -36,11 +69,20 @@ const ImgField = ({ label, icon, field, value, onChange }) => {
         body: fd,
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Upload failed')
+      if (!res.ok) throw new Error(extractErrMsg(data, 'Upload failed'))
+      if (!data[field]) throw new Error('Upload succeeded but file URL was missing')
       onChange(field, data[field])
-    } catch (err) { alert(err.message) }
-    finally { setUploading(false) }
+    } catch (err) {
+      setUploadErr(err.message || 'Upload failed')
+      alert(err.message || 'Upload failed')
+    } finally {
+      setUploading(false)
+    }
   }
+
+  const resolvedUrl = resolveFileUrl(value)
+  const displaySrc = (!previewErr && resolvedUrl) ? resolvedUrl : localPreview
+  const showAsPdf = isPdfUrl(resolvedUrl) || (!value && localIsPdf)
 
   return (
     <div className="wizard-input-group" style={{ marginBottom: 16 }}>
@@ -62,10 +104,44 @@ const ImgField = ({ label, icon, field, value, onChange }) => {
           </span>
         )}
       </div>
-      {value && (
+      {uploadErr && (
+        <div style={{ marginTop: 8, fontSize: 12, color: '#dc2626', fontWeight: 600 }}>
+          ❌ {uploadErr}
+        </div>
+      )}
+      {(value || localPreview) && (
         <div style={{ marginTop: 12, animation: 'scale-in 0.4s ease' }}>
-          <img src={value} alt={label} onError={e => e.target.style.display='none'}
-            style={{ width: '100%', maxHeight: 140, objectFit: 'cover', borderRadius: 12, border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(0,0,0,0.05)' }} />
+          {showAsPdf ? (
+            <div style={{ padding: '10px 14px', borderRadius: 12, border: '1px solid #bbf7d0', background: '#f0fdf4', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+              <span style={{ fontSize: 13, fontWeight: 700, color: '#059669' }}>📄 PDF Document {uploading ? 'uploading...' : 'uploaded'}</span>
+              {resolvedUrl && (
+                <a href={resolvedUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize: 12, fontWeight: 700, color: '#402070', textDecoration: 'underline' }}>
+                  View PDF ↗
+                </a>
+              )}
+            </div>
+          ) : displaySrc ? (
+            <div>
+              <img
+                src={displaySrc}
+                alt={label}
+                onError={() => {
+                  if (resolvedUrl && !previewErr) setPreviewErr(true)
+                }}
+                style={{ width: '100%', maxHeight: 160, objectFit: 'cover', borderRadius: 12, border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(0,0,0,0.05)', display: 'block' }}
+              />
+              {resolvedUrl && (
+                <div style={{ marginTop: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+                  <span style={{ color: previewErr ? '#d97706' : '#059669', fontWeight: 700 }}>
+                    {previewErr ? '⚠️ Uploaded (remote preview failed — check S3 read policy)' : '✅ Uploaded to S3'}
+                  </span>
+                  <a href={resolvedUrl} target="_blank" rel="noopener noreferrer" style={{ color: '#402070', fontWeight: 700, textDecoration: 'underline' }}>
+                    Open file ↗
+                  </a>
+                </div>
+              )}
+            </div>
+          ) : null}
         </div>
       )}
     </div>
@@ -162,8 +238,8 @@ export default function AddCustomer() {
           body: JSON.stringify({ pan: form.pan })
         })
         const data = await res.json()
-        if (!res.ok) throw new Error(data.error || 'PAN verification failed')
-        if (!data.success || data.data?.status !== 'success' || data.data?.error_code) throw new Error(data.data?.message || 'PAN verification failed. Please check PAN number.')
+        if (!res.ok) throw new Error(extractErrMsg(data, 'PAN verification failed'))
+        if (!data.success || data.data?.status !== 'success' || data.data?.error_code) throw new Error(extractErrMsg(data, 'PAN verification failed. Please check PAN number.'))
         
         const detectedName = data.data?.data?.full_name || 'Detected Name'
         setField('pan_name', detectedName)
@@ -184,10 +260,9 @@ export default function AddCustomer() {
           })
           const data = await res.json()
           if (!res.ok) {
-            const errMsg = (data.error && data.error.message) ? data.error.message : (data.error || 'Aadhar OTP initiation failed')
-            throw new Error(errMsg)
+            throw new Error(extractErrMsg(data, 'Aadhar OTP initiation failed'))
           }
-          if (!data.success || data.data?.status !== 'success' || data.data?.error_code) throw new Error(data.data?.message || 'Aadhar verification failed')
+          if (!data.success || data.data?.status !== 'success' || data.data?.error_code) throw new Error(extractErrMsg(data, 'Aadhar verification failed'))
           
           const txnId = data.data?.data?.session_id || `TXN-${Date.now()}`
           setInitTransactionId(txnId)
@@ -200,7 +275,7 @@ export default function AddCustomer() {
             body: JSON.stringify({ client_id: initTransactionId, otp: aadharOtp })
           })
           const data = await res.json()
-          if (!res.ok || !data.success || data.data?.status !== 'success' || data.data?.error_code) throw new Error(data.error || data.data?.message || 'Aadhar OTP verification failed')
+          if (!res.ok || !data.success || data.data?.status !== 'success' || data.data?.error_code) throw new Error(extractErrMsg(data, 'Aadhar OTP verification failed'))
           
           const aadharDetails = data.data?.data || {};
           const detectedAddress = typeof aadharDetails.address === 'string'
@@ -233,7 +308,7 @@ export default function AddCustomer() {
             body: JSON.stringify({ phone: form.phone })
           })
           const data = await res.json()
-          if (!res.ok) throw new Error(data.error || 'Failed to send Mobile OTP')
+          if (!res.ok) throw new Error(extractErrMsg(data, 'Failed to send Mobile OTP'))
           setMobileOtpSent(true)
           setSuccessMsg('✅ OTP sent to customer mobile. Enter it below.')
         } else {
@@ -244,7 +319,7 @@ export default function AddCustomer() {
             body: JSON.stringify({ phone: form.phone, otp: mobileOtp })
           })
           const data = await res.json()
-          if (!res.ok) throw new Error(data.error || 'Mobile OTP verification failed')
+          if (!res.ok) throw new Error(extractErrMsg(data, 'Mobile OTP verification failed'))
           
           try {
             const cibilRes = await fetch(`${config.API_URL}/api/kyc/cibil/verify`, {
@@ -275,7 +350,7 @@ export default function AddCustomer() {
             body: JSON.stringify({ email: form.email })
           })
           const data = await res.json()
-          if (!res.ok) throw new Error(data.error || 'Failed to send Email OTP')
+          if (!res.ok) throw new Error(extractErrMsg(data, 'Failed to send Email OTP'))
           setEmailOtpSent(true)
           setSuccessMsg('✅ OTP sent to customer email. Enter it below.')
         } else {
@@ -286,7 +361,7 @@ export default function AddCustomer() {
             body: JSON.stringify({ email: form.email, otp: emailOtp })
           })
           const data = await res.json()
-          if (!res.ok) throw new Error(data.error || 'Email OTP verification failed')
+          if (!res.ok) throw new Error(extractErrMsg(data, 'Email OTP verification failed'))
           setStep(5)
         }
       } else if (step === 5) {
@@ -298,7 +373,7 @@ export default function AddCustomer() {
           body: JSON.stringify({ account_number: form.acc_number, ifsc_code: form.ifsc_code })
         })
         const data = await res.json()
-        if (!res.ok || !data.success || data.data?.status !== 'success' || data.data?.error_code) throw new Error(data.error || data.data?.message || 'Bank verification failed')
+        if (!res.ok || !data.success || data.data?.status !== 'success' || data.data?.error_code) throw new Error(extractErrMsg(data, 'Bank verification failed'))
         
         const detectedName = data.data?.data?.account_holder_name || 'Verified Account Holder'
         setField('bank_verified_name', detectedName)

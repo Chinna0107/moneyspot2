@@ -5,6 +5,7 @@ import { api } from '../../utils/api'
 import { getTokenByRole } from '../../utils/tokenUtils'
 import { CustomerBehaviorTags, getActivityStatus } from '../../utils/customerBehaviorUtils'
 import { getCustomerTier } from '../../utils/tierUtils'
+import { resolveFileUrl, isPdfUrl } from '../../utils/fileUrl'
 import CustomerHeader from '../../components/shared/CustomerHeader'
 import CustomerFilterPanel from '../../components/shared/CustomerFilterPanel'
 import { useSearchParams } from 'react-router-dom'
@@ -147,13 +148,13 @@ export default function CustomerInfo() {
                       <td>
                         <div className="ci-doc-thumbs">
                           {c.aadhar_img_url
-                            ? <img src={c.aadhar_img_url} alt="Aadhar" className="ci-thumb" title="Aadhar" onClick={e => { e.stopPropagation(); setLightbox({ url: c.aadhar_img_url, label: `${c.name} — Aadhar` }) }} />
+                            ? <img src={resolveFileUrl(c.aadhar_img_url)} alt="Aadhar" className="ci-thumb" title="Aadhar" onClick={e => { e.stopPropagation(); setLightbox({ url: c.aadhar_img_url, label: `${c.name} — Aadhar` }) }} />
                             : <span className="ci-no-doc">No Aadhar</span>}
                           {c.pan_img_url
-                            ? <img src={c.pan_img_url} alt="PAN" className="ci-thumb" title="PAN" onClick={e => { e.stopPropagation(); setLightbox({ url: c.pan_img_url, label: `${c.name} — PAN` }) }} />
+                            ? <img src={resolveFileUrl(c.pan_img_url)} alt="PAN" className="ci-thumb" title="PAN" onClick={e => { e.stopPropagation(); setLightbox({ url: c.pan_img_url, label: `${c.name} — PAN` }) }} />
                             : <span className="ci-no-doc">No PAN</span>}
                           {c.card_front_img_url
-                            ? <img src={c.card_front_img_url} alt="Card" className="ci-thumb" title="Card Front" onClick={e => { e.stopPropagation(); setLightbox({ url: c.card_front_img_url, label: `${c.name} — Card Front` }) }} />
+                            ? <img src={resolveFileUrl(c.card_front_img_url)} alt="Card" className="ci-thumb" title="Card Front" onClick={e => { e.stopPropagation(); setLightbox({ url: c.card_front_img_url, label: `${c.name} — Card Front` }) }} />
                             : <span className="ci-no-doc">No Card</span>}
                         </div>
                       </td>
@@ -222,15 +223,25 @@ export default function CustomerInfo() {
                       { url: selected.aadhar_img_url,     label: '🪪 Aadhaar' },
                       { url: selected.pan_img_url,        label: '🆔 PAN Card' },
                       { url: selected.card_front_img_url, label: '🏧 Card Front' },
-                    ].map(d => d.url && (
-                      <div key={d.label} style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'center' }}>
-                        <img src={d.url} alt={d.label}
-                          onClick={() => setLightbox({ url: d.url, label: `${selected.name} — ${d.label}` })}
-                          style={{ width: 100, height: 68, objectFit: 'cover', borderRadius: 8, border: '1.5px solid rgba(64,32,112,0.2)', cursor: 'pointer' }}
-                          onError={e => { e.currentTarget.parentElement.style.display = 'none' }} />
-                        <span style={{ fontSize: 10, fontWeight: 700, color: '#64748b' }}>{d.label}</span>
-                      </div>
-                    ))}
+                    ].map(d => {
+                      const docUrl = resolveFileUrl(d.url)
+                      return docUrl && (
+                        <div key={d.label} style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'center' }}>
+                          {isPdfUrl(docUrl) ? (
+                            <div onClick={() => setLightbox({ url: docUrl, label: `${selected.name} — ${d.label}` })}
+                              style={{ width: 100, height: 68, borderRadius: 8, border: '1.5px solid rgba(64,32,112,0.2)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f8fafc', fontSize: 22 }}>
+                              📄
+                            </div>
+                          ) : (
+                            <img src={docUrl} alt={d.label}
+                              onClick={() => setLightbox({ url: docUrl, label: `${selected.name} — ${d.label}` })}
+                              style={{ width: 100, height: 68, objectFit: 'cover', borderRadius: 8, border: '1.5px solid rgba(64,32,112,0.2)', cursor: 'pointer' }}
+                              onError={e => { e.currentTarget.style.opacity = '0.3' }} />
+                          )}
+                          <span style={{ fontSize: 10, fontWeight: 700, color: '#64748b' }}>{d.label}</span>
+                        </div>
+                      )
+                    })}
                   </div>
                 </div>
               )}
@@ -311,17 +322,27 @@ export default function CustomerInfo() {
       )}
 
       {/* Lightbox */}
-      {lightbox && (
-        <div className="ci-lightbox" onClick={() => setLightbox(null)}>
-          <div className="ci-lightbox-box" onClick={e => e.stopPropagation()}>
-            <div className="ci-lightbox-header">
-              <span>{lightbox.label}</span>
-              <button onClick={() => setLightbox(null)}>✕</button>
+      {lightbox && (() => {
+        const docUrl = resolveFileUrl(lightbox.url)
+        return (
+          <div className="ci-lightbox" onClick={() => setLightbox(null)}>
+            <div className="ci-lightbox-box" onClick={e => e.stopPropagation()}>
+              <div className="ci-lightbox-header">
+                <span>{lightbox.label}</span>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <a href={docUrl} target="_blank" rel="noopener noreferrer" style={{ color: '#fff', fontSize: 12, textDecoration: 'underline' }}>Open ↗</a>
+                  <button onClick={() => setLightbox(null)}>✕</button>
+                </div>
+              </div>
+              {isPdfUrl(docUrl) ? (
+                <iframe src={docUrl} title={lightbox.label} style={{ width: '100%', height: '70vh', border: 'none', background: '#fff' }} />
+              ) : (
+                <img src={docUrl} alt={lightbox.label} className="ci-lightbox-img" />
+              )}
             </div>
-            <img src={lightbox.url} alt={lightbox.label} className="ci-lightbox-img" />
           </div>
-        </div>
-      )}
+        )
+      })()}
     </div>
   )
 }

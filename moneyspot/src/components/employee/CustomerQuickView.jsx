@@ -4,6 +4,7 @@ import { MdCheckCircle, MdWarning, MdPhoneIphone, MdEmail, MdCreditCard, MdAccou
 import { toast } from 'react-hot-toast'
 import { getCurrentToken } from '../../utils/tokenUtils'
 import config from '../../config'
+import { resolveFileUrl } from '../../utils/fileUrl'
 import './CustomerQuickView.css'
 
 export default function CustomerQuickView({ customer, txns, onReverified }) {
@@ -297,12 +298,12 @@ export default function CustomerQuickView({ customer, txns, onReverified }) {
                 <div className="cqv-doc-view">
                   <div className="cqv-doc-img-wrap">
                     {customer.pan_img_url ? (
-                      <img src={customer.pan_img_url} alt="PAN" className="cqv-doc-img" />
+                      <img src={resolveFileUrl(customer.pan_img_url)} alt="PAN" className="cqv-doc-img" />
                     ) : (
                       <div className="cqv-doc-img" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8' }}><MdImage size={32} /></div>
                     )}
                     {customer.pan_img_url && (
-                      <button className="cqv-doc-btn" onClick={() => window.open(customer.pan_img_url, '_blank')}>
+                      <button className="cqv-doc-btn" onClick={() => window.open(resolveFileUrl(customer.pan_img_url), '_blank')}>
                         <MdImage /> View Full Image
                       </button>
                     )}
@@ -323,12 +324,12 @@ export default function CustomerQuickView({ customer, txns, onReverified }) {
                 <div className="cqv-doc-view">
                   <div className="cqv-doc-img-wrap">
                     {customer.aadhar_img_url ? (
-                      <img src={customer.aadhar_img_url} alt="Aadhaar" className="cqv-doc-img" />
+                      <img src={resolveFileUrl(customer.aadhar_img_url)} alt="Aadhaar" className="cqv-doc-img" />
                     ) : (
                       <div className="cqv-doc-img" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8' }}><MdImage size={32} /></div>
                     )}
                     {customer.aadhar_img_url && (
-                      <button className="cqv-doc-btn" onClick={() => window.open(customer.aadhar_img_url, '_blank')}>
+                      <button className="cqv-doc-btn" onClick={() => window.open(resolveFileUrl(customer.aadhar_img_url), '_blank')}>
                         <MdImage /> View Front
                       </button>
                     )}
@@ -350,8 +351,8 @@ export default function CustomerQuickView({ customer, txns, onReverified }) {
                 <div className="cqv-doc-view" style={{ alignItems: 'center' }}>
                   {customer.card_front_img_url ? (
                     <div className="cqv-doc-img-wrap">
-                      <img src={customer.card_front_img_url} alt="Card Front" className="cqv-doc-img" />
-                      <button className="cqv-doc-btn" onClick={() => window.open(customer.card_front_img_url, '_blank')}>
+                      <img src={resolveFileUrl(customer.card_front_img_url)} alt="Card Front" className="cqv-doc-img" />
+                      <button className="cqv-doc-btn" onClick={() => window.open(resolveFileUrl(customer.card_front_img_url), '_blank')}>
                         <MdImage /> View Card
                       </button>
                     </div>

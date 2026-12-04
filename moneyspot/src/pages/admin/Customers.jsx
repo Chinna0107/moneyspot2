@@ -4,6 +4,7 @@ import { useCustomerRequests } from '../../hooks/useCustomers'
 import { api } from '../../utils/api'
 import { getTokenByRole } from '../../utils/tokenUtils'
 import config from '../../config'
+import { resolveFileUrl, isPdfUrl } from '../../utils/fileUrl'
 import CustomerHeader from '../../components/shared/CustomerHeader'
 import CustomerFilterPanel from '../../components/shared/CustomerFilterPanel'
 import '../../pages/dashboard.css'
@@ -407,7 +408,8 @@ function CustomerDetailModal({ customer: c, onClose, onUpdate }) {
               {/* Document cards */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(180px,1fr))', gap: 16 }}>
                 {docs.map(d => {
-                  const url = editing ? imgUrls[d.key] : customer[d.key]
+                  const rawUrl = editing ? imgUrls[d.key] : customer[d.key]
+                  const url = resolveFileUrl(rawUrl)
                   return (
                     <div key={d.key} style={{ background: '#f8fafc', borderRadius: 12, overflow: 'hidden', border: `1.5px solid ${editing ? 'rgba(64,32,112,0.3)' : '#e2e8f0'}` }}>
                       <div style={{ fontSize: 12, fontWeight: 700, color: '#402070', padding: '8px 12px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -416,16 +418,35 @@ function CustomerDetailModal({ customer: c, onClose, onUpdate }) {
                           <a href={url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 10, color: '#402070', textDecoration: 'none' }}>🔗</a>
                         )}
                       </div>
-                      {url
-                        ? <img src={url} alt={d.label}
+                      {url ? (
+                        isPdfUrl(url) ? (
+                          <div onClick={() => !editing && setLightbox({ url, label: `${customer.name} — ${d.label}` })}
+                            style={{ height: 140, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#402070', fontSize: 12, flexDirection: 'column', gap: 6, cursor: editing ? 'default' : 'pointer' }}>
+                            <span style={{ fontSize: 32 }}>📄</span>
+                            <span style={{ fontWeight: 700 }}>View PDF</span>
+                          </div>
+                        ) : (
+                          <img src={url} alt={d.label}
                             onClick={() => !editing && setLightbox({ url, label: `${customer.name} — ${d.label}` })}
                             style={{ width: '100%', height: 140, objectFit: 'cover', cursor: editing ? 'default' : 'pointer', display: 'block' }}
-                            onError={e => { e.currentTarget.style.display = 'none' }} />
-                        : <div style={{ height: 140, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 12, flexDirection: 'column', gap: 6 }}>
-                            <span style={{ fontSize: 28 }}>{d.label.split(' ')[0]}</span>
-                            <span>Not uploaded</span>
-                          </div>
-                      }
+                            onError={e => {
+                              e.currentTarget.style.display = 'none'
+                              const fb = e.currentTarget.nextElementSibling
+                              if (fb) fb.style.display = 'flex'
+                            }} />
+                        )
+                      ) : (
+                        <div style={{ height: 140, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 12, flexDirection: 'column', gap: 6 }}>
+                          <span style={{ fontSize: 28 }}>{d.label.split(' ')[0]}</span>
+                          <span>Not uploaded</span>
+                        </div>
+                      )}
+                      {url && !isPdfUrl(url) && (
+                        <div style={{ height: 140, display: 'none', alignItems: 'center', justifyContent: 'center', color: '#dc2626', fontSize: 11, flexDirection: 'column', gap: 6, padding: 8, textAlign: 'center' }}>
+                          <span>⚠️ Preview unavailable</span>
+                          <a href={url} target="_blank" rel="noopener noreferrer" style={{ color: '#402070', fontWeight: 700 }}>Open file ↗</a>
+                        </div>
+                      )}
                       {editing && (
                         <div style={{ padding: '8px 10px', borderTop: '1px solid #e2e8f0' }}>
                           <input
@@ -527,17 +548,27 @@ function CustomerDetailModal({ customer: c, onClose, onUpdate }) {
       </div>
 
       {/* Lightbox */}
-      {lightbox && (
-        <div onClick={() => setLightbox(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 2000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-          <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 16, overflow: 'hidden', maxWidth: 700, width: '100%' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', background: '#1a0a2e' }}>
-              <span style={{ color: '#fff', fontWeight: 700, fontSize: 14 }}>{lightbox.label}</span>
-              <button onClick={() => setLightbox(null)} style={{ background: 'rgba(255,255,255,0.15)', border: 'none', color: '#fff', width: 28, height: 28, borderRadius: '50%', cursor: 'pointer' }}>✕</button>
+      {lightbox && (() => {
+        const docUrl = resolveFileUrl(lightbox.url)
+        return (
+          <div onClick={() => setLightbox(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 2000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+            <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 16, overflow: 'hidden', maxWidth: 700, width: '100%' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', background: '#1a0a2e' }}>
+                <span style={{ color: '#fff', fontWeight: 700, fontSize: 14 }}>{lightbox.label}</span>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <a href={docUrl} target="_blank" rel="noopener noreferrer" style={{ color: '#fff', fontSize: 12, textDecoration: 'underline', fontWeight: 600 }}>Open ↗</a>
+                  <button onClick={() => setLightbox(null)} style={{ background: 'rgba(255,255,255,0.15)', border: 'none', color: '#fff', width: 28, height: 28, borderRadius: '50%', cursor: 'pointer' }}>✕</button>
+                </div>
+              </div>
+              {isPdfUrl(docUrl) ? (
+                <iframe src={docUrl} title={lightbox.label} style={{ width: '100%', height: '70vh', border: 'none' }} />
+              ) : (
+                <img src={docUrl} alt={lightbox.label} style={{ width: '100%', maxHeight: '70vh', objectFit: 'contain', display: 'block' }} />
+              )}
             </div>
-            <img src={lightbox.url} alt={lightbox.label} style={{ width: '100%', maxHeight: '70vh', objectFit: 'contain', display: 'block' }} />
           </div>
-        </div>
-      )}
+        )
+      })()}
     </div>
   )
 }
@@ -631,15 +662,15 @@ export default function AdminCustomers() {
                         <td onClick={e => e.stopPropagation()}>
                           <div style={{ display: 'flex', gap: 4 }}>
                             {c.aadhar_img_url
-                              ? <img src={c.aadhar_img_url} alt="Aadhar" onClick={() => setLightbox({ url: c.aadhar_img_url, label: `${c.name} — Aadhaar` })}
+                              ? <img src={resolveFileUrl(c.aadhar_img_url)} alt="Aadhar" onClick={() => setLightbox({ url: c.aadhar_img_url, label: `${c.name} — Aadhaar` })}
                                   style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 4, cursor: 'pointer', border: '1.5px solid #e2e8f0' }} />
                               : <span style={{ fontSize: 10, color: '#9ca3af', background: '#f8fafc', padding: '2px 6px', borderRadius: 4 }}>No Aadhar</span>}
                             {c.pan_img_url
-                              ? <img src={c.pan_img_url} alt="PAN" onClick={() => setLightbox({ url: c.pan_img_url, label: `${c.name} — PAN` })}
+                              ? <img src={resolveFileUrl(c.pan_img_url)} alt="PAN" onClick={() => setLightbox({ url: c.pan_img_url, label: `${c.name} — PAN` })}
                                   style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 4, cursor: 'pointer', border: '1.5px solid #e2e8f0' }} />
                               : <span style={{ fontSize: 10, color: '#9ca3af', background: '#f8fafc', padding: '2px 6px', borderRadius: 4 }}>No PAN</span>}
                             {c.card_front_img_url
-                              ? <img src={c.card_front_img_url} alt="Card" onClick={() => setLightbox({ url: c.card_front_img_url, label: `${c.name} — Card` })}
+                              ? <img src={resolveFileUrl(c.card_front_img_url)} alt="Card" onClick={() => setLightbox({ url: c.card_front_img_url, label: `${c.name} — Card` })}
                                   style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 4, cursor: 'pointer', border: '1.5px solid #e2e8f0' }} />
                               : <span style={{ fontSize: 10, color: '#9ca3af', background: '#f8fafc', padding: '2px 6px', borderRadius: 4 }}>No Card</span>}
                           </div>
@@ -681,17 +712,27 @@ export default function AdminCustomers() {
 
       {selected && <CustomerDetailModal customer={selected} onClose={() => setSelected(null)} onUpdate={updateCustomer} />}
 
-      {lightbox && (
-        <div onClick={() => setLightbox(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 2000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-          <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 16, overflow: 'hidden', maxWidth: 700, width: '100%' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', background: '#1a0a2e' }}>
-              <span style={{ color: '#fff', fontWeight: 700 }}>{lightbox.label}</span>
-              <button onClick={() => setLightbox(null)} style={{ background: 'rgba(255,255,255,0.15)', border: 'none', color: '#fff', width: 28, height: 28, borderRadius: '50%', cursor: 'pointer' }}>✕</button>
+      {lightbox && (() => {
+        const docUrl = resolveFileUrl(lightbox.url)
+        return (
+          <div onClick={() => setLightbox(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 2000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+            <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 16, overflow: 'hidden', maxWidth: 700, width: '100%' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', background: '#1a0a2e' }}>
+                <span style={{ color: '#fff', fontWeight: 700 }}>{lightbox.label}</span>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <a href={docUrl} target="_blank" rel="noopener noreferrer" style={{ color: '#fff', fontSize: 12, textDecoration: 'underline', fontWeight: 600 }}>Open ↗</a>
+                  <button onClick={() => setLightbox(null)} style={{ background: 'rgba(255,255,255,0.15)', border: 'none', color: '#fff', width: 28, height: 28, borderRadius: '50%', cursor: 'pointer' }}>✕</button>
+                </div>
+              </div>
+              {isPdfUrl(docUrl) ? (
+                <iframe src={docUrl} title={lightbox.label} style={{ width: '100%', height: '70vh', border: 'none' }} />
+              ) : (
+                <img src={docUrl} alt={lightbox.label} style={{ width: '100%', maxHeight: '70vh', objectFit: 'contain', display: 'block' }} />
+              )}
             </div>
-            <img src={lightbox.url} alt={lightbox.label} style={{ width: '100%', maxHeight: '70vh', objectFit: 'contain', display: 'block' }} />
           </div>
-        </div>
-      )}
+        )
+      })()}
     </div>
   )
 }

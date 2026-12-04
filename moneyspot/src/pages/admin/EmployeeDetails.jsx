@@ -3,6 +3,7 @@ import AdminSidebar from '../../components/admin/AdminSidebar'
 import { getTokenByRole, getUserByRole } from '../../utils/tokenUtils'
 import { api } from '../../utils/api'
 import { cacheGet, cacheSet, cacheClear, TTL } from '../../utils/cache'
+import { resolveFileUrl } from '../../utils/fileUrl'
 import '../../pages/dashboard.css'
 
 const auth = () => ({ Authorization: `Bearer ${getTokenByRole('admin')}` })
@@ -367,17 +368,20 @@ function EmployeeDetailModal({ emp, onClose }) {
                 <div className="dash-empty">No documents uploaded</div>
               ) : (
                 <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(180px,1fr))', gap:16 }}>
-                  {docs.map(d => (
-                    <div key={d.label} style={{ background:'#f8fafc', borderRadius:12, overflow:'hidden', border:'1.5px solid #e2e8f0' }}>
-                      <div style={{ fontSize:12, fontWeight:700, color:'#402070', padding:'8px 12px', borderBottom:'1px solid #e2e8f0' }}>{d.label}</div>
-                      <img src={d.url} alt={d.label} onClick={() => setLightbox({ url:d.url, label:`${emp.name} — ${d.label}` })}
-                        style={{ width:'100%', height:140, objectFit:'cover', cursor:'pointer', display:'block' }} />
-                      <div style={{ padding:'8px 12px' }}>
-                        <a href={d.url} target="_blank" rel="noopener noreferrer"
-                          style={{ fontSize:11, color:'#402070', fontWeight:700, textDecoration:'none' }}>🔗 Open Full Size</a>
+                  {docs.map(d => {
+                    const docUrl = resolveFileUrl(d.url)
+                    return (
+                      <div key={d.label} style={{ background:'#f8fafc', borderRadius:12, overflow:'hidden', border:'1.5px solid #e2e8f0' }}>
+                        <div style={{ fontSize:12, fontWeight:700, color:'#402070', padding:'8px 12px', borderBottom:'1px solid #e2e8f0' }}>{d.label}</div>
+                        <img src={docUrl} alt={d.label} onClick={() => setLightbox({ url:docUrl, label:`${emp.name} — ${d.label}` })}
+                          style={{ width:'100%', height:140, objectFit:'cover', cursor:'pointer', display:'block' }} />
+                        <div style={{ padding:'8px 12px' }}>
+                          <a href={docUrl} target="_blank" rel="noopener noreferrer"
+                            style={{ fontSize:11, color:'#402070', fontWeight:700, textDecoration:'none' }}>🔗 Open Full Size</a>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </div>

@@ -3,7 +3,7 @@ import AdminSidebar from '../../components/admin/AdminSidebar'
 import { useCustomerRequests } from '../../hooks/useCustomers'
 import { api } from '../../utils/api'
 import { getTokenByRole } from '../../utils/tokenUtils'
-import { resolveFileUrl, resolveAvatarUrl, getDownloadUrl, isPdfUrl } from '../../utils/fileUrl'
+import { resolveFileUrl, resolveAvatarUrl, handleImageFallback, getDownloadUrl, isPdfUrl } from '../../utils/fileUrl'
 import '../../pages/dashboard.css'
 import './Requests.css'
 
@@ -346,9 +346,11 @@ export default function Requests() {
                   alt={lightbox.label}
                   className="req-lightbox-img"
                   onError={(e) => {
-                    e.currentTarget.style.display = 'none'
-                    const msg = e.currentTarget.nextElementSibling
-                    if (msg) msg.style.display = 'block'
+                    handleImageFallback(e, lightbox.url, (img) => {
+                      img.style.display = 'none'
+                      const msg = img.nextElementSibling
+                      if (msg) msg.style.display = 'block'
+                    })
                   }}
                 />
               )}

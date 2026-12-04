@@ -37,6 +37,39 @@ function extractS3KeyFromS3Url(parsed) {
   return ''
 }
 
+const BACKEND_FILE_MARKERS = ['/api/files/', '/upload/files/', '/customers/files/', '/files/']
+
+function extractNormalizedFileKey(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return ''
+  const value = rawUrl.trim()
+  if (!value || value.startsWith('data:') || value.startsWith('blob:')) return ''
+
+  for (const marker of BACKEND_FILE_MARKERS) {
+    if (value.startsWith(marker)) {
+      return value.slice(marker.length)
+    }
+  }
+  if (!/^https?:\/\//i.test(value) && value.startsWith('moneyspot/')) {
+    return value
+  }
+  try {
+    const parsed = new URL(value)
+    const pathname = parsed.pathname || ''
+    for (const marker of BACKEND_FILE_MARKERS) {
+      const idx = pathname.indexOf(marker)
+      if (idx !== -1) {
+        const keyPart = pathname.slice(idx + marker.length)
+        if (keyPart) return `${keyPart}${parsed.search || ''}`
+      }
+    }
+    const s3Key = extractS3KeyFromS3Url(parsed)
+    if (s3Key) return s3Key
+  } catch {
+    // ignore non-URL
+  }
+  return ''
+}
+
 /**
  * Resolves a stored file/photo URL so it loads reliably in local dev and EC2 production —
  * including relative `/files/...`, stale Render/localhost URLs, and private S3 URLs.
@@ -50,50 +83,23 @@ export function resolveFileUrl(rawUrl) {
     return value
   }
 
-  // Relative backend routes (/files/..., /api/files/..., /upload/files/..., /customers/:id/avatar)
-  if (
-    value.startsWith('/files/') ||
-    value.startsWith('/api/files/') ||
-    value.startsWith('/upload/files/') ||
-    /^\/(api\/)?customers\/[^/]+\/avatar(?:\?.*)?$/i.test(value)
-  ) {
-    const normalized = value.startsWith('/files/')
-      ? `/api${value}`
-      : value.startsWith('/upload/files/')
-      ? value.replace('/upload/files/', '/api/files/')
-      : value
-    return buildBackendPath(normalized)
+  // Relative customer avatar paths
+  if (/^\/(api\/)?customers\/[^/]+\/avatar(?:\?.*)?$/i.test(value)) {
+    return buildBackendPath(value)
   }
 
-  // Bare S3 key (e.g. moneyspot/kyc/aadhar_...)
-  if (!/^https?:\/\//i.test(value) && value.startsWith('moneyspot/')) {
-    return buildBackendPath(`/api/files/${value}`)
+  const keyPart = extractNormalizedFileKey(value)
+  if (keyPart) {
+    return buildBackendPath(`/files/${keyPart}`)
   }
 
   try {
     const parsed = new URL(value)
     const pathname = parsed.pathname || ''
 
-    // Rewrite any backend file route (/api/files/..., /files/..., /upload/files/...) to the active backend
-    for (const marker of ['/api/files/', '/upload/files/', '/files/']) {
-      const idx = pathname.indexOf(marker)
-      if (idx !== -1) {
-        const keyPart = pathname.slice(idx + marker.length)
-        if (keyPart) {
-          return buildBackendPath(`/api/files/${keyPart}${parsed.search || ''}`)
-        }
-      }
-    }
-
     // Rewrite customer avatar URLs across localhost/stale hosts
     if (/^\/(api\/)?customers\/[^/]+\/avatar$/i.test(pathname)) {
       return buildBackendPath(`${pathname}${parsed.search || ''}`)
-    }
-
-    // Route direct AWS S3 URLs through backend /api/files proxy so private S3 buckets preview cleanly
-    const s3Key = extractS3KeyFromS3Url(parsed)
-    if (s3Key) {
-      return buildBackendPath(`/api/files/${s3Key}`)
     }
 
     if (isLocalHostName(parsed.hostname) || STALE_BACKEND_HOSTS.has(parsed.hostname.toLowerCase())) {
@@ -104,6 +110,45 @@ export function resolveFileUrl(rawUrl) {
   }
 
   return value
+}
+
+/**
+ * Returns ordered candidate URLs for loading an S3 file across any proxy topology
+ * (`/files/`, `/customers/files/`, `/upload/files/`, `/api/files/`, plus original).
+ */
+export function getFileFallbackUrls(rawUrl) {
+  const primary = resolveFileUrl(rawUrl)
+  if (!primary) return []
+  if (primary.startsWith('data:') || primary.startsWith('blob:')) return [primary]
+
+  const candidates = [primary]
+  const keyPart = extractNormalizedFileKey(rawUrl) || extractNormalizedFileKey(primary)
+  if (keyPart) {
+    candidates.push(
+      buildBackendPath(`/customers/files/${keyPart}`),
+      buildBackendPath(`/upload/files/${keyPart}`),
+      buildBackendPath(`/api/files/${keyPart}`),
+      buildBackendPath(`/files/${keyPart}`)
+    )
+  }
+  if (typeof rawUrl === 'string' && rawUrl.trim()) {
+    candidates.push(rawUrl.trim())
+  }
+  return Array.from(new Set(candidates.filter(Boolean)))
+}
+
+export function handleImageFallback(e, rawUrl, onAllFailed) {
+  const img = e?.currentTarget
+  if (!img) return
+  const candidates = getFileFallbackUrls(rawUrl)
+  const tried = Number(img.dataset.fbIdx || '0')
+  const nextIdx = tried + 1
+  if (nextIdx < candidates.length) {
+    img.dataset.fbIdx = String(nextIdx)
+    img.src = candidates[nextIdx]
+    return
+  }
+  if (onAllFailed) onAllFailed(img)
 }
 
 export function resolveAvatarUrl(rawUrl) {

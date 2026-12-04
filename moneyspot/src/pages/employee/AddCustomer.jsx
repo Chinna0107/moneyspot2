@@ -5,7 +5,7 @@ import { useAddCustomer, useMyCustomers } from '../../hooks/useCustomers'
 import { getUserByRole, getTokenByRole, getCurrentToken } from '../../utils/tokenUtils'
 import { api } from '../../utils/api'
 import config from '../../config'
-import { resolveFileUrl, isPdfUrl } from '../../utils/fileUrl'
+import { resolveFileUrl, getFileFallbackUrls, getDownloadUrl, isPdfUrl } from '../../utils/fileUrl'
 import { MdVerifiedUser, MdCheckCircle, MdError, MdCloudUpload } from 'react-icons/md'
 import '../../pages/dashboard.css'
 import './AddCustomer.css'
@@ -33,9 +33,15 @@ const ImgField = ({ label, icon, field, value, onChange }) => {
   const [uploading, setUploading] = useState(false)
   const [localPreview, setLocalPreview] = useState('')
   const [localIsPdf, setLocalIsPdf] = useState(false)
+  const [fallbackIdx, setFallbackIdx] = useState(0)
   const [previewErr, setPreviewErr] = useState(false)
   const [uploadErr, setUploadErr] = useState('')
   const token = getTokenByRole('employee') || getTokenByRole('admin') || getCurrentToken()
+
+  useEffect(() => {
+    setFallbackIdx(0)
+    setPreviewErr(false)
+  }, [value])
 
   useEffect(() => {
     return () => {
@@ -49,6 +55,7 @@ const ImgField = ({ label, icon, field, value, onChange }) => {
     const file = e.target.files[0]
     if (!file) return
     setUploadErr('')
+    setFallbackIdx(0)
     setPreviewErr(false)
     const isPdfFile = file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
     setLocalIsPdf(isPdfFile)
@@ -80,7 +87,8 @@ const ImgField = ({ label, icon, field, value, onChange }) => {
     }
   }
 
-  const resolvedUrl = resolveFileUrl(value)
+  const fallbackUrls = getFileFallbackUrls(value)
+  const resolvedUrl = fallbackUrls[fallbackIdx] || resolveFileUrl(value)
   const displaySrc = (!previewErr && resolvedUrl) ? resolvedUrl : localPreview
   const showAsPdf = isPdfUrl(resolvedUrl) || (!value && localIsPdf)
 
@@ -126,7 +134,12 @@ const ImgField = ({ label, icon, field, value, onChange }) => {
                 src={displaySrc}
                 alt={label}
                 onError={() => {
-                  if (resolvedUrl && !previewErr) setPreviewErr(true)
+                  if (!resolvedUrl || previewErr) return
+                  if (fallbackIdx + 1 < fallbackUrls.length) {
+                    setFallbackIdx(idx => idx + 1)
+                  } else {
+                    setPreviewErr(true)
+                  }
                 }}
                 style={{ width: '100%', maxHeight: 160, objectFit: 'cover', borderRadius: 12, border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(0,0,0,0.05)', display: 'block' }}
               />
@@ -135,9 +148,14 @@ const ImgField = ({ label, icon, field, value, onChange }) => {
                   <span style={{ color: previewErr ? '#d97706' : '#059669', fontWeight: 700 }}>
                     {previewErr ? '⚠️ Uploaded (remote preview failed — check S3 read policy)' : '✅ Uploaded to S3'}
                   </span>
-                  <a href={resolvedUrl} target="_blank" rel="noopener noreferrer" style={{ color: '#402070', fontWeight: 700, textDecoration: 'underline' }}>
-                    Open file ↗
-                  </a>
+                  <div style={{ display: 'flex', gap: 10 }}>
+                    <a href={getDownloadUrl(value)} download style={{ color: '#402070', fontWeight: 700, textDecoration: 'none' }}>
+                      ⬇ Download
+                    </a>
+                    <a href={resolvedUrl} target="_blank" rel="noopener noreferrer" style={{ color: '#402070', fontWeight: 700, textDecoration: 'underline' }}>
+                      Open file ↗
+                    </a>
+                  </div>
                 </div>
               )}
             </div>

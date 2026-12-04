@@ -4,7 +4,7 @@ import { useCustomerRequests } from '../../hooks/useCustomers'
 import { api } from '../../utils/api'
 import { getTokenByRole } from '../../utils/tokenUtils'
 import config from '../../config'
-import { resolveFileUrl, getDownloadUrl, isPdfUrl } from '../../utils/fileUrl'
+import { resolveFileUrl, handleImageFallback, getDownloadUrl, isPdfUrl } from '../../utils/fileUrl'
 import CustomerHeader from '../../components/shared/CustomerHeader'
 import CustomerFilterPanel from '../../components/shared/CustomerFilterPanel'
 import '../../pages/dashboard.css'
@@ -433,9 +433,11 @@ function CustomerDetailModal({ customer: c, onClose, onUpdate }) {
                             onClick={() => !editing && setLightbox({ url, label: `${customer.name} — ${d.label}` })}
                             style={{ width: '100%', height: 140, objectFit: 'cover', cursor: editing ? 'default' : 'pointer', display: 'block' }}
                             onError={e => {
-                              e.currentTarget.style.display = 'none'
-                              const fb = e.currentTarget.nextElementSibling
-                              if (fb) fb.style.display = 'flex'
+                              handleImageFallback(e, rawUrl, img => {
+                                img.style.display = 'none'
+                                const fb = img.nextElementSibling
+                                if (fb) fb.style.display = 'flex'
+                              })
                             }} />
                         )
                       ) : (
@@ -567,7 +569,12 @@ function CustomerDetailModal({ customer: c, onClose, onUpdate }) {
               {isPdfUrl(docUrl) ? (
                 <iframe src={docUrl} title={lightbox.label} style={{ width: '100%', height: '70vh', border: 'none' }} />
               ) : (
-                <img src={docUrl} alt={lightbox.label} style={{ width: '100%', maxHeight: '70vh', objectFit: 'contain', display: 'block' }} />
+                <img
+                  src={docUrl}
+                  alt={lightbox.label}
+                  onError={e => handleImageFallback(e, lightbox.url)}
+                  style={{ width: '100%', maxHeight: '70vh', objectFit: 'contain', display: 'block' }}
+                />
               )}
             </div>
           </div>
@@ -761,7 +768,12 @@ export default function AdminCustomers() {
               {isPdfUrl(docUrl) ? (
                 <iframe src={docUrl} title={lightbox.label} style={{ width: '100%', height: '70vh', border: 'none' }} />
               ) : (
-                <img src={docUrl} alt={lightbox.label} style={{ width: '100%', maxHeight: '70vh', objectFit: 'contain', display: 'block' }} />
+                <img
+                  src={docUrl}
+                  alt={lightbox.label}
+                  onError={e => handleImageFallback(e, lightbox.url)}
+                  style={{ width: '100%', maxHeight: '70vh', objectFit: 'contain', display: 'block' }}
+                />
               )}
             </div>
           </div>

@@ -5,7 +5,7 @@ import { api } from '../../utils/api'
 import { getTokenByRole } from '../../utils/tokenUtils'
 import { useBranches } from '../../hooks/useSuperAdmin'
 import { useSuperAdminCustomers } from '../../hooks/useLeads'
-import { resolveFileUrl, getDownloadUrl, isPdfUrl } from '../../utils/fileUrl'
+import { resolveFileUrl, handleImageFallback, getDownloadUrl, isPdfUrl } from '../../utils/fileUrl'
 import CustomerHeader from '../../components/shared/CustomerHeader'
 import { getCustomerTier } from '../../utils/tierUtils'
 import { getActivityStatus } from '../../utils/customerBehaviorUtils'
@@ -502,6 +502,7 @@ export default function SuperAdminCustomers() {
                           ) : (
                             <img src={resolvedUrl} alt={d.label}
                               onClick={() => setLightbox({ url: d.url, label: `${viewCustomer.name} — ${d.label}`, filename: `${viewCustomer.name}_${d.key}` })}
+                              onError={e => handleImageFallback(e, d.url)}
                               style={{ width: '100%', height: 120, objectFit: 'cover', cursor: 'pointer', display: 'block', transition: 'opacity 0.2s' }}
                               onMouseEnter={e => e.currentTarget.style.opacity = '0.85'}
                               onMouseLeave={e => e.currentTarget.style.opacity = '1'}
@@ -609,7 +610,7 @@ export default function SuperAdminCustomers() {
               {isPdfUrl(docUrl) ? (
                 <iframe src={docUrl} title={lightbox.label} style={{ width: '100%', height: '70vh', border: 'none', background: '#fff' }} />
               ) : (
-                <img src={docUrl} alt={lightbox.label} className="ci-lightbox-img" />
+                <img src={docUrl} alt={lightbox.label} onError={e => handleImageFallback(e, lightbox.url)} className="ci-lightbox-img" />
               )}
             </div>
           </div>

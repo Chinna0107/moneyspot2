@@ -3,7 +3,7 @@ import EmployeeSidebar from '../../components/employee/EmployeeSidebar'
 import { useCustomerRequests } from '../../hooks/useCustomers'
 import { api } from '../../utils/api'
 import { getTokenByRole } from '../../utils/tokenUtils'
-import { resolveFileUrl, resolveAvatarUrl, getDownloadUrl, isPdfUrl } from '../../utils/fileUrl'
+import { resolveFileUrl, resolveAvatarUrl, handleImageFallback, getDownloadUrl, isPdfUrl } from '../../utils/fileUrl'
 import '../../pages/dashboard.css'
 import '../admin/Requests.css'
 
@@ -324,7 +324,7 @@ export default function Requests() {
               {isPdfUrl(docUrl) ? (
                 <iframe src={docUrl} title={lightbox.label} style={{ width: '100%', height: '70vh', border: 'none', background: '#fff' }} />
               ) : (
-                <img src={docUrl} alt={lightbox.label} className="req-lightbox-img" />
+                <img src={docUrl} alt={lightbox.label} onError={e => handleImageFallback(e, lightbox.url)} className="req-lightbox-img" />
               )}
             </div>
           </div>

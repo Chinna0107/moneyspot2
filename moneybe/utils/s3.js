@@ -127,7 +127,11 @@ const getPublicBaseUrl = (req) => {
   if (req) {
     const forwardedHost = (req.get('x-forwarded-host') || '').split(',')[0].trim()
     const host = forwardedHost || (req.get('host') || '').trim()
-    const proto = (req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim()
+    const originOrReferer = (req.get('origin') || req.get('referer') || '').trim()
+    let proto = (req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim()
+    if (host && !isLocalOrigin(`http://${host}`) && /^https:\/\//i.test(originOrReferer)) {
+      proto = 'https'
+    }
     const reqOrigin = host ? `${proto}://${host}`.replace(/\/+$/, '') : ''
 
     // Ignore localhost BACKEND_URL when the incoming request arrived via a public host/domain
@@ -144,7 +148,7 @@ const buildFileUrl = (req, key) => {
     return `${customPublicUrl}/${encodeKeyPath(key)}`
   }
   const baseUrl = getPublicBaseUrl(req)
-  return baseUrl ? `${baseUrl}/api/files/${encodeKeyPath(key)}` : `/api/files/${encodeKeyPath(key)}`
+  return baseUrl ? `${baseUrl}/files/${encodeKeyPath(key)}` : `/files/${encodeKeyPath(key)}`
 }
 
 const buildObjectKey = (folder, fieldname, originalname, mimetype) => {
@@ -182,7 +186,7 @@ const extractKeyFromUrl = (urlOrKey) => {
       ? value
       : new URL(value).pathname
 
-    for (const marker of ['/api/files/', '/upload/files/', '/files/']) {
+    for (const marker of ['/api/files/', '/upload/files/', '/customers/files/', '/files/']) {
       const idx = pathname.lastIndexOf(marker)
       if (idx !== -1) {
         const encodedKey = pathname.slice(idx + marker.length)

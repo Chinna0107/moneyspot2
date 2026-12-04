@@ -7,7 +7,7 @@ const { validateBranch }              = require('../utils/branchValidator')
 const ExcelJS                        = require('exceljs')
 const { jsPDF }                       = require('jspdf')
 require('jspdf-autotable')
-const { upload }                      = require('../utils/s3')
+const { upload, serveS3File }        = require('../utils/s3')
 const router                          = express.Router()
 
 // Ensure address column & performance indexes exist on customers table
@@ -940,6 +940,9 @@ router.get('/reminders', authMiddleware, async (req, res) => {
     res.status(500).json({ error: err.message })
   }
 })
+
+// Mounted under /customers/files/* as an extra guaranteed proxy path alongside /files/* and /api/files/*
+router.get('/files/{*key}', serveS3File)
 
 // Serve customer profile avatar cleanly without bloating list JSON payloads with raw base64
 router.get('/:id/avatar', async (req, res) => {

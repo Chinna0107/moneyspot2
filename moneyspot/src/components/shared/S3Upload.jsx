@@ -1,7 +1,7 @@
-import React, { useState, useRef } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
 import { apiUpload } from '../../utils/api'
 import { getCurrentToken } from '../../utils/tokenUtils'
-import { resolveFileUrl, isPdfUrl } from '../../utils/fileUrl'
+import { resolveFileUrl, getFileFallbackUrls, getDownloadUrl, isPdfUrl } from '../../utils/fileUrl'
 
 /**
  * S3Upload — reusable file upload component backed by AWS S3
@@ -22,9 +22,12 @@ export default function S3Upload({
   onUpload,
   accept = 'image/jpeg,image/png,image/webp,application/pdf',
 }) {
-  const [uploading, setUploading] = useState(false)
-  const [error, setError]         = useState('')
-  const fileRef                   = useRef(null)
+  const [uploading, setUploading]   = useState(false)
+  const [error, setError]           = useState('')
+  const [fallbackIdx, setFallbackIdx] = useState(0)
+  const fileRef                     = useRef(null)
+
+  useEffect(() => { setFallbackIdx(0) }, [value])
 
   const handleFile = async (e) => {
     const file = e.target.files?.[0]
@@ -47,7 +50,8 @@ export default function S3Upload({
     setError('')
   }
 
-  const resolvedValue = resolveFileUrl(value)
+  const fallbackUrls = getFileFallbackUrls(value)
+  const resolvedValue = fallbackUrls[fallbackIdx] || resolveFileUrl(value)
   // Determine if the value is an image or PDF (supports URLs with query strings)
   const isImage = resolvedValue && /\.(jpg|jpeg|png|webp)(\?.*)?$/i.test(resolvedValue)
   const isPdf   = resolvedValue && isPdfUrl(resolvedValue)
@@ -64,6 +68,9 @@ export default function S3Upload({
             <a href={resolvedValue} target="_blank" rel="noopener noreferrer"
               style={{ flexShrink: 0 }}>
               <img src={resolvedValue} alt={label}
+                onError={() => {
+                  if (fallbackIdx + 1 < fallbackUrls.length) setFallbackIdx(i => i + 1)
+                }}
                 style={{ width: 40, height: 40, borderRadius: 6, objectFit: 'cover', border: '1px solid #d1d5db' }} />
             </a>
           )}
@@ -77,10 +84,16 @@ export default function S3Upload({
             <div style={{ fontSize: 12, fontWeight: 700, color: '#059669' }}>
               {icon} {label} uploaded
             </div>
-            <a href={resolvedValue} target="_blank" rel="noopener noreferrer"
-              style={{ fontSize: 11, color: '#6b7280', textDecoration: 'underline', wordBreak: 'break-all' }}>
-              View file ↗
-            </a>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <a href={resolvedValue} target="_blank" rel="noopener noreferrer"
+                style={{ fontSize: 11, color: '#6b7280', textDecoration: 'underline', wordBreak: 'break-all' }}>
+                View file ↗
+              </a>
+              <a href={getDownloadUrl(value)} download
+                style={{ fontSize: 11, color: '#402070', textDecoration: 'none', fontWeight: 700 }}>
+                ⬇ Download
+              </a>
+            </div>
           </div>
           <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
             <button type="button" onClick={() => fileRef.current?.click()}

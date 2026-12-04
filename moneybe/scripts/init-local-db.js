@@ -141,7 +141,10 @@ const EXTRA_SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS idx_txn_emp_created ON transactions(employee_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_txn_customer_id ON transactions(customer_id);
   CREATE INDEX IF NOT EXISTS idx_customers_added_by_created ON customers(added_by, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_customers_created_desc ON customers(created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_customers_status_created ON customers(status, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_customers_branch ON customers(branch);
+  CREATE INDEX IF NOT EXISTS idx_customers_branch_created ON customers(branch, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_customers_status_branch ON customers(status, branch, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_users_branch ON users(branch);
   CREATE INDEX IF NOT EXISTS idx_users_role_flags ON users(is_employee, is_active, branch);

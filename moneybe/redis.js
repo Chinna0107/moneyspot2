@@ -37,11 +37,22 @@ const safeRedis = {
     try { if (redis) return await redis.del(key) } catch (_) {}
     memCache.delete(key)
   },
-  delPattern: (pattern) => {
+  delPattern: async (pattern) => {
     const prefix = pattern.replace('*', '')
     for (const k of memCache.keys()) {
       if (k.startsWith(prefix)) memCache.delete(k)
     }
+    if (!redis) return
+    try {
+      const keys = []
+      let cursor = '0'
+      do {
+        const [nextCursor, batch] = await redis.scan(cursor, 'MATCH', `${prefix}*`, 'COUNT', 200)
+        cursor = nextCursor
+        if (batch && batch.length) keys.push(...batch)
+      } while (cursor !== '0')
+      if (keys.length) await redis.del(...keys)
+    } catch (_) {}
   },
   ping: async () => {
     try { if (redis) return await redis.ping() } catch (_) {}

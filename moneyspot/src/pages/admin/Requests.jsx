@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import AdminSidebar from '../../components/admin/AdminSidebar'
 import { useCustomerRequests } from '../../hooks/useCustomers'
 import { api } from '../../utils/api'
 import { getTokenByRole } from '../../utils/tokenUtils'
-import { resolveFileUrl, isPdfUrl } from '../../utils/fileUrl'
+import { resolveFileUrl, resolveAvatarUrl, getDownloadUrl, isPdfUrl } from '../../utils/fileUrl'
 import '../../pages/dashboard.css'
 import './Requests.css'
 
@@ -17,11 +17,15 @@ const LEAD_TYPES = {
   'CIBIL':         '📊 CIBIL',
 }
 
+const PAGE_SIZE = 50
+
 export default function Requests() {
-  const { pending, all, loading, error, msg, approve, reject } = useCustomerRequests()
+  const { pending, all, pendingLoading, allLoading, reviewingId, error, msg, approve, reject } = useCustomerRequests()
   const [tab, setTab]           = useState('pending')
   const [section, setSection]   = useState('customers')
   const [lightbox, setLightbox] = useState(null)
+  const [search, setSearch]     = useState('')
+  const [page, setPage]         = useState(1)
   const [leads, setLeads]       = useState([])
   const [leadsLoading, setLeadsLoading] = useState(false)
   const [leadsMsg, setLeadsMsg] = useState('')
@@ -35,6 +39,8 @@ export default function Requests() {
 
   useEffect(() => { if (section === 'leads') loadLeads() }, [section, loadLeads])
 
+  useEffect(() => { setPage(1) }, [tab, search])
+
   const updateLeadStatus = async (id, status) => {
     try {
       await api(`/leads/${id}`, { method: 'PATCH', headers: authAdmin(), body: JSON.stringify({ status }) })
@@ -43,7 +49,25 @@ export default function Requests() {
     } catch (err) { alert(err.message) }
   }
 
-  const rows = tab === 'pending' ? pending : all
+  const baseRows = tab === 'pending' ? pending : all
+  const rows = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return baseRows
+    return baseRows.filter(c =>
+      c.name?.toLowerCase().includes(q) ||
+      c.phone?.includes(q) ||
+      c.pan?.toLowerCase().includes(q) ||
+      c.email?.toLowerCase().includes(q)
+    )
+  }, [baseRows, search])
+
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
+  const safePage = Math.min(page, totalPages)
+  const pagedRows = useMemo(
+    () => rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [rows, safePage]
+  )
+  const activeLoading = tab === 'pending' ? pendingLoading : allLoading
 
   const statusStyle = s => ({
     padding: '3px 10px', borderRadius: 20, fontSize: 11, fontWeight: 700, display: 'inline-block',
@@ -90,9 +114,17 @@ export default function Requests() {
                 <button className={`dash-tab ${tab === 'all'     ? 'active' : ''}`} onClick={() => setTab('all')}>All Requests ({all.length})</button>
               </div>
               <div className="dash-card">
-                <div className="dash-card-header"><h2>{tab === 'pending' ? 'Pending Approvals' : 'All Customer Requests'}</h2></div>
+                <div className="dash-card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
+                  <h2>{tab === 'pending' ? 'Pending Approvals' : `All Customer Requests (${rows.length})`}</h2>
+                  <input
+                    placeholder="🔍 Filter by name, phone, PAN, email..."
+                    value={search}
+                    onChange={e => setSearch(e.target.value)}
+                    style={{ padding: '6px 12px', borderRadius: 8, border: '1.5px solid #e2e8f0', fontSize: 12, minWidth: 230, fontFamily: 'inherit' }}
+                  />
+                </div>
                 <div className="dash-table-wrap">
-                  {loading ? <div className="dash-loading">Loading...</div> : rows.length === 0 ? (
+                  {activeLoading ? <div className="dash-loading">Loading...</div> : rows.length === 0 ? (
                     <div className="dash-empty">No {tab === 'pending' ? 'pending' : ''} requests found</div>
                   ) : (
                     <table className="dash-table">
@@ -100,12 +132,12 @@ export default function Requests() {
                         <tr><th>Customer</th><th>Email</th><th>Phone</th><th>PAN</th><th>Aadhar</th><th>Address</th><th>DOB</th><th>Father Name</th><th>Acc No.</th><th>Branch</th><th>Source</th><th>Documents</th><th>Submitted By</th><th>Status</th><th>Actions</th></tr>
                       </thead>
                       <tbody>
-                        {rows.map(c => (
+                        {pagedRows.map(c => (
                           <tr key={c.id}>
                             <td>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                 {c.profile_image_url ? (
-                                  <img src={c.profile_image_url.startsWith('http') || c.profile_image_url.startsWith('/files/') || c.profile_image_url.startsWith('/api/files/') || c.profile_image_url.startsWith('data:image') ? resolveFileUrl(c.profile_image_url) : `data:image/jpeg;base64,${c.profile_image_url}`} alt="" style={{ width: 32, height: 32, borderRadius: '50%', objectFit: 'cover' }} />
+                                  <img src={resolveAvatarUrl(c.profile_image_url)} alt="" loading="lazy" style={{ width: 32, height: 32, borderRadius: '50%', objectFit: 'cover' }} />
                                 ) : (
                                   <div style={{ width: 32, height: 32, borderRadius: '50%', background: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14 }}>👤</div>
                                 )}
@@ -181,8 +213,20 @@ export default function Requests() {
                             <td>
                               {c.status === 'pending' ? (
                                 <div style={{ display: 'flex', gap: 6 }}>
-                                  <button className="dash-btn dash-btn-success dash-btn-sm" onClick={() => approve(c.id)}>✅ Approve</button>
-                                  <button className="dash-btn dash-btn-danger  dash-btn-sm" onClick={() => reject(c.id)}>❌ Reject</button>
+                                  <button
+                                    className="dash-btn dash-btn-success dash-btn-sm"
+                                    disabled={reviewingId === c.id}
+                                    onClick={() => approve(c.id)}
+                                  >
+                                    {reviewingId === c.id ? '⏳ Processing...' : '✅ Approve'}
+                                  </button>
+                                  <button
+                                    className="dash-btn dash-btn-danger dash-btn-sm"
+                                    disabled={reviewingId === c.id}
+                                    onClick={() => reject(c.id)}
+                                  >
+                                    ❌ Reject
+                                  </button>
                                 </div>
                               ) : (
                                 <span style={{ fontSize: 12, color: '#888' }}>by {c.reviewed_by_name || '—'}</span>
@@ -192,6 +236,16 @@ export default function Requests() {
                         ))}
                       </tbody>
                     </table>
+                  )}
+                  {totalPages > 1 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', borderTop: '1px solid #f1f5f9', fontSize: 12, color: '#64748b' }}>
+                      <span>Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, rows.length)} of {rows.length}</span>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button className="dash-btn dash-btn-sm" disabled={safePage <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}>← Prev</button>
+                        <span style={{ alignSelf: 'center', fontWeight: 700, color: '#402070' }}>Page {safePage} / {totalPages}</span>
+                        <button className="dash-btn dash-btn-sm" disabled={safePage >= totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}>Next →</button>
+                      </div>
+                    </div>
                   )}
                 </div>
               </div>
@@ -276,6 +330,10 @@ export default function Requests() {
                   <a href={docUrl} target="_blank" rel="noopener noreferrer"
                     style={{ fontSize: 12, color: '#fff', textDecoration: 'underline', fontWeight: 600 }}>
                     Open ↗
+                  </a>
+                  <a href={getDownloadUrl(lightbox.url)} download
+                    style={{ fontSize: 12, color: '#fff', textDecoration: 'none', fontWeight: 700, background: 'rgba(255,255,255,0.18)', padding: '3px 10px', borderRadius: 6 }}>
+                    ⬇ Download
                   </a>
                   <button onClick={() => setLightbox(null)}>✕</button>
                 </div>

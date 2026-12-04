@@ -4,7 +4,7 @@ import { MdCheckCircle, MdWarning, MdPhoneIphone, MdEmail, MdCreditCard, MdAccou
 import { toast } from 'react-hot-toast'
 import { getCurrentToken } from '../../utils/tokenUtils'
 import config from '../../config'
-import { resolveFileUrl } from '../../utils/fileUrl'
+import { resolveFileUrl, resolveAvatarUrl } from '../../utils/fileUrl'
 import './CustomerQuickView.css'
 
 export default function CustomerQuickView({ customer, txns, onReverified }) {
@@ -80,9 +80,7 @@ export default function CustomerQuickView({ customer, txns, onReverified }) {
           <div className="cqv-avatar" style={{ padding: customer.profile_image_url ? 0 : undefined, overflow: 'hidden' }}>
             {customer.profile_image_url ? (
               <img 
-                src={customer.profile_image_url.startsWith('http') || customer.profile_image_url.startsWith('data:') 
-                  ? customer.profile_image_url 
-                  : `data:image/jpeg;base64,${customer.profile_image_url}`} 
+                src={resolveAvatarUrl(customer.profile_image_url)} 
                 alt="Profile" 
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }} 
               />

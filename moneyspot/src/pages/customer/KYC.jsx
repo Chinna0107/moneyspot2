@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { useCustomerProfile, useCustomerTransactions } from '../../hooks/useCustomerAuth'
 import CustomerSidebar from '../../components/customer/CustomerSidebar'
 import CustomerHeader from '../../components/shared/CustomerHeader'
-import { resolveFileUrl, isPdfUrl } from '../../utils/fileUrl'
+import { resolveFileUrl, resolveAvatarUrl, isPdfUrl } from '../../utils/fileUrl'
 import { SkeletonCard, SkeletonLine } from '../../components/customer/Skeleton'
 import '../../components/customer/CustomerSidebar.css'
 
@@ -81,7 +81,7 @@ export default function CustomerKYC() {
                   <h2 style={{ margin: 0, fontSize: 16 }}>👤 Personal Information</h2>
                   {profile?.profile_image_url ? (
                     <img 
-                      src={profile.profile_image_url.startsWith('http') || profile.profile_image_url.startsWith('data:image') ? profile.profile_image_url : `data:image/jpeg;base64,${profile.profile_image_url}`} 
+                      src={resolveAvatarUrl(profile.profile_image_url)} 
                       alt="Profile" 
                       style={{ width: 42, height: 42, borderRadius: '50%', objectFit: 'cover', border: '2px solid #e2e8f0' }} 
                     />

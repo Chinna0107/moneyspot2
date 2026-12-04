@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { MdPhotoLibrary, MdClose } from 'react-icons/md'
 import { api } from '../utils/api'
+import { resolveFileUrl } from '../utils/fileUrl'
 import './superadmin/Gallery.css'
 import './Gallery.css'
 
@@ -80,7 +81,7 @@ export default function Gallery() {
           <div className="pub-gallery-grid">
             {filtered.map((photo, i) => (
               <div key={photo.id} className="pub-gallery-card" style={{ animationDelay: `${i * 0.04}s` }} onClick={() => setLightbox(photo)}>
-                <img src={photo.image_url} alt={photo.title || photo.tag} loading="lazy" />
+                <img src={resolveFileUrl(photo.image_url)} alt={photo.title || photo.tag} loading="lazy" />
                 <div className="pub-gallery-card-overlay">
                   <div className="pub-gallery-card-tag">{photo.tag}</div>
                   {photo.title && <div className="pub-gallery-card-title">{photo.title}</div>}
@@ -103,7 +104,7 @@ export default function Gallery() {
       {lightbox && (
         <div className="gallery-lightbox" onClick={() => setLightbox(null)}>
           <button className="gallery-lightbox-close" onClick={() => setLightbox(null)}><MdClose /></button>
-          <img src={lightbox.image_url} alt={lightbox.title} onClick={e => e.stopPropagation()} />
+          <img src={resolveFileUrl(lightbox.image_url)} alt={lightbox.title} onClick={e => e.stopPropagation()} />
           <div className="gallery-lightbox-info">
             <span className="gallery-lightbox-tag">{lightbox.tag}</span>
             {lightbox.title && <h3>{lightbox.title}</h3>}

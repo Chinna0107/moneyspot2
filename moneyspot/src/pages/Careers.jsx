@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { MdLocationOn, MdWork, MdAccessTime, MdBusiness, MdClose, MdSend } from 'react-icons/md'
 import { api } from '../utils/api'
+import { resolveFileUrl } from '../utils/fileUrl'
 import './superadmin/Careers.css'
 import './Careers.css'
 
@@ -134,7 +135,7 @@ export default function Careers() {
               <div key={job.id} className="pub-careers-card" style={{ animationDelay: `${i * 0.06}s` }}>
                 {job.image_url && (
                   <div style={{ margin: '-28px -28px 20px -28px', height: 160, overflow: 'hidden' }}>
-                    <img src={job.image_url} alt={job.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    <img src={resolveFileUrl(job.image_url)} alt={job.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                   </div>
                 )}
                 <div className="pub-careers-card-header">

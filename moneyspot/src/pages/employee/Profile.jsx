@@ -4,6 +4,7 @@ import { MdLogin, MdLogout } from 'react-icons/md'
 import { api } from '../../utils/api'
 import { getTokenByRole } from '../../utils/tokenUtils'
 import { useEmployeeDashboard } from '../../hooks/useEmployeeDashboardStore'
+import { resolveFileUrl } from '../../utils/fileUrl'
 import '../dashboard.css'
 import './Profile.css'
 import './EmployeeDashboard.css'
@@ -265,7 +266,7 @@ export default function Profile({ Sidebar, isAdmin = false }) {
                   {/* Photo */}
                   <div className="id-card-photo">
                     {user?.photo_url
-                      ? <img src={user.photo_url} alt={user.name} />
+                      ? <img src={resolveFileUrl(user.photo_url)} alt={user.name} />
                       : <div className="id-card-initials">{initials}</div>}
                     <div className={`id-card-role-dot ${roleClass}`} />
                   </div>

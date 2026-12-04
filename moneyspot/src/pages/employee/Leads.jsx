@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import EmployeeSidebar from '../../components/employee/EmployeeSidebar'
 import S3Upload from '../../components/shared/S3Upload'
 import { useLeads } from '../../hooks/useLeads'
+import { resolveFileUrl, getDownloadUrl } from '../../utils/fileUrl'
 import '../../pages/dashboard.css'
 import './Leads.css'
 const fmt  = n => Number(parseFloat(n)||0).toLocaleString('en-IN')
@@ -336,8 +337,14 @@ export default function Leads() {
                     <div style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', marginBottom: 8 }}>Documents</div>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       {[['🪪 Aadhaar', viewLead.aadhar_url], ['🆔 PAN', viewLead.pan_url], ['📊 Bank Stmt', viewLead.bank_stmt_url], ['📄 Payslip', viewLead.payslip_url]].map(([label, url]) =>
-                        url ? <a key={label} href={url} target="_blank" rel="noopener noreferrer"
-                          style={{ padding: '6px 12px', background: '#ede9fe', color: '#402070', borderRadius: 8, fontSize: 12, fontWeight: 700, textDecoration: 'none' }}>{label}</a> : null
+                        url ? (
+                          <div key={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: '#ede9fe', borderRadius: 8, padding: '6px 10px' }}>
+                            <a href={resolveFileUrl(url)} target="_blank" rel="noopener noreferrer"
+                              style={{ color: '#402070', fontSize: 12, fontWeight: 700, textDecoration: 'none' }}>{label}</a>
+                            <a href={getDownloadUrl(url)} download title="Download"
+                              style={{ color: '#402070', fontSize: 12, fontWeight: 700, textDecoration: 'none', paddingLeft: 4 }}>⬇</a>
+                          </div>
+                        ) : null
                       )}
                     </div>
                   </div>

@@ -10,17 +10,61 @@ require('jspdf-autotable')
 const { upload }                      = require('../utils/s3')
 const router                          = express.Router()
 
-// Ensure address column exists in customers table
-pool.query('ALTER TABLE customers ADD COLUMN IF NOT EXISTS address TEXT')
-  .catch(err => console.error('Error adding address column to customers:', err.message))
+// Ensure address column & performance indexes exist on customers table
+pool.query(`
+  ALTER TABLE customers ADD COLUMN IF NOT EXISTS address TEXT;
+  CREATE INDEX IF NOT EXISTS idx_customers_created_desc ON customers(created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_customers_status_created ON customers(status, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_customers_branch_created ON customers(branch, created_at DESC);
+`).catch(err => console.error('Customer schema/index check:', err.message))
 
-const invalidateCustomerCache = async () => {
-  redis.delPattern('customers:')
-  await Promise.all([
+const PROFILE_IMG_SQL = `CASE
+  WHEN c.profile_image_url IS NULL OR c.profile_image_url = '' THEN NULL
+  WHEN length(c.profile_image_url) > 500 THEN '/customers/' || c.id || '/avatar'
+  ELSE c.profile_image_url
+END AS profile_image_url`
+
+const CUSTOMER_LIST_COLS = `c.id, c.name, c.email, c.phone, c.pan, c.aadhar, c.acc_number, c.account_number,
+  c.ifsc_code, c.aadhar_img_url, c.pan_img_url, c.card_front_img_url, c.branch,
+  c.status, c.tag, c.coins, c.coins_redeemed, c.source, c.referral_name, c.referral_phone,
+  c.added_by, c.reviewed_by, c.reviewed_at, c.pan_verified, c.aadhar_verified,
+  c.bank_verified, c.created_at, c.dob, c.father_name, c.address, c.cibil_score,
+  ${PROFILE_IMG_SQL}`
+
+const invalidateCustomerCache = async (branch = null) => {
+  const tasks = [
+    redis.delPattern('customers:'),
     redis.del('customers:all'),
     redis.del('customers:pending'),
     redis.del('customers:approved'),
-  ])
+  ]
+  if (branch) {
+    tasks.push(
+      redis.del(`customers:pending:${branch}`),
+      redis.del(`customers:all:${branch}`)
+    )
+  }
+  await Promise.all(tasks)
+}
+
+const sendMsg91FlowAsync = ({ templateId, phone, variables = {}, label = 'SMS' }) => {
+  const authKey = process.env.MSG91_AUTH_KEY
+  if (!authKey || !templateId || !phone) return
+  const cleanPhone = String(phone).trim()
+  const formattedPhone = cleanPhone.startsWith('91') && cleanPhone.length === 12
+    ? cleanPhone
+    : (cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone)
+
+  axios.post('https://control.msg91.com/api/v5/flow/', {
+    template_id: templateId,
+    short_url: '0',
+    recipients: [{ mobiles: formattedPhone, ...variables }],
+  }, {
+    headers: { authkey: authKey, 'Content-Type': 'application/json' },
+    timeout: 5000,
+  }).catch((smsErr) => {
+    console.error(`Failed to send ${label}:`, smsErr.response?.data || smsErr.message)
+  })
 }
 
 // ── All named routes MUST come before /:id ────────────────────
@@ -90,34 +134,14 @@ router.post('/self-register', upload.fields([
       [name, email, phone, pan, aadhar, aadhar_url, pan_url, card_url, branch, source, referral_name, referral_phone, profile_image_url || null, aadhar_linked_mobile || null, dob || null, father_name || null, cibil_score || null, account_number || null, ifsc_code || null, pan_verified === 'true' || pan_verified === true, aadhar_verified === 'true' || aadhar_verified === true, bank_verified === 'true' || bank_verified === true, address || null]
     )
 
-    await invalidateCustomerCache()
+    await invalidateCustomerCache(r.rows[0].branch)
 
-    // Send the KYC Submission Confirmation SMS via MSG91 Flow API
-    const authKey = process.env.MSG91_AUTH_KEY;
-    const kycTemplateId = process.env.MSG91_TEMPLATE_KYC_SUBMITTED;
-    
-    if (authKey && kycTemplateId) {
-      try {
-        const formattedPhone = phone.startsWith('91') && phone.length === 12 ? phone : (phone.length === 10 ? `91${phone}` : phone);
-        console.log(`[MSG91] Sending KYC Confirmation SMS to ${formattedPhone}`);
-        
-        await axios.post('https://control.msg91.com/api/v5/flow/', {
-          template_id: kycTemplateId,
-          short_url: "0",
-          recipients: [{ mobiles: formattedPhone }]
-        }, {
-          headers: {
-            'authkey': authKey,
-            'Content-Type': 'application/json'
-          }
-        });
-      } catch (smsErr) {
-        console.error('Failed to send KYC confirmation SMS:', smsErr.response?.data || smsErr.message);
-        // We don't throw error here to ensure registration succeeds even if SMS fails
-      }
-    } else {
-      console.log('[MSG91 STUB] Skipping KYC Confirmation SMS because MSG91_TEMPLATE_KYC_SUBMITTED is not set in .env');
-    }
+    // Send KYC Submission Confirmation SMS asynchronously via MSG91
+    sendMsg91FlowAsync({
+      templateId: process.env.MSG91_TEMPLATE_KYC_SUBMITTED,
+      phone,
+      label: 'KYC Confirmation SMS',
+    })
 
     res.status(201).json({ message: 'Registration submitted successfully. Waiting for branch admin approval.', customer: r.rows[0] })
   } catch (err) {
@@ -136,7 +160,7 @@ router.get('/my', authMiddleware, requireRole('is_employee'), async (req, res) =
     // Scoped CTE avoids scanning the entire transactions table across all employees
     const r = await pool.query(
       `WITH my_custs AS (
-         SELECT * FROM customers WHERE added_by = $1
+         SELECT ${CUSTOMER_LIST_COLS} FROM customers c WHERE c.added_by = $1
        ),
        cust_txns AS (
          SELECT t.customer_id,
@@ -263,7 +287,7 @@ router.get('/pending', authMiddleware, requireRole('is_admin', 'is_employee'), a
     const cached = await redis.get(cacheKey)
     if (cached) return res.json(JSON.parse(cached))
 
-    let query = `SELECT c.*, u.name AS added_by_name
+    let query = `SELECT ${CUSTOMER_LIST_COLS}, u.name AS added_by_name
        FROM customers c
        LEFT JOIN users u ON c.added_by = u.id
        WHERE c.status = 'pending'`
@@ -283,7 +307,10 @@ router.get('/pending', authMiddleware, requireRole('is_admin', 'is_employee'), a
 router.get('/all', authMiddleware, requireRole('is_admin', 'is_employee'), async (req, res) => {
   try {
     const branch = req.user.is_superadmin ? null : (req.user.branch || null)
-    const cacheKey = req.user.is_superadmin ? 'customers:all' : `customers:all:${branch || 'none'}`
+    const limitNum = Math.min(Math.max(parseInt(req.query.limit, 10) || 0, 0), 10000)
+    const offsetNum = Math.max(parseInt(req.query.offset, 10) || 0, 0)
+    const suffix = limitNum > 0 ? `:l${limitNum}:o${offsetNum}` : ''
+    const cacheKey = (req.user.is_superadmin ? 'customers:all' : `customers:all:${branch || 'none'}`) + suffix
     const cached = await redis.get(cacheKey)
     if (cached) return res.json(JSON.parse(cached))
 
@@ -293,10 +320,19 @@ router.get('/all', authMiddleware, requireRole('is_admin', 'is_employee'), async
       params.push(branch)
       scopeWhere = `WHERE branch = $1`
     }
+    let limitClause = ''
+    if (limitNum > 0) {
+      params.push(limitNum, offsetNum)
+      limitClause = `LIMIT $${params.length - 1} OFFSET $${params.length}`
+    }
 
     const r = await pool.query(
       `WITH scoped_custs AS (
-         SELECT * FROM customers ${scopeWhere}
+         SELECT ${CUSTOMER_LIST_COLS}
+         FROM customers c
+         ${scopeWhere}
+         ORDER BY c.created_at DESC
+         ${limitClause}
        ),
        cust_txns AS (
          SELECT t.customer_id,
@@ -333,6 +369,12 @@ router.get('/all', authMiddleware, requireRole('is_admin', 'is_employee'), async
 router.get('/superadmin/all', authMiddleware, requireRole('is_superadmin'), async (req, res) => {
   try {
     const { branch, status, search } = req.query
+    const limitNum = Math.min(Math.max(parseInt(req.query.limit, 10) || 0, 0), 10000)
+    const offsetNum = Math.max(parseInt(req.query.offset, 10) || 0, 0)
+    const cacheKey = `customers:superadmin:${branch || ''}:${status || ''}:${search || ''}:${limitNum}:${offsetNum}`
+    const cached = await redis.get(cacheKey)
+    if (cached) return res.json(JSON.parse(cached))
+
     let where = 'WHERE 1=1'
     const params = []
     if (branch) { params.push(branch); where += ` AND c.branch=$${params.length}` }
@@ -341,20 +383,43 @@ router.get('/superadmin/all', authMiddleware, requireRole('is_superadmin'), asyn
       params.push(`%${search}%`)
       where += ` AND (c.name ILIKE $${params.length} OR c.phone ILIKE $${params.length} OR c.pan ILIKE $${params.length} OR c.email ILIKE $${params.length})`
     }
+
+    const listParams = [...params]
+    let limitClause = ''
+    if (limitNum > 0) {
+      listParams.push(limitNum, offsetNum)
+      limitClause = `LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`
+    }
+
     const [customersR, statsR, branchStatsR] = await Promise.all([
       pool.query(`
+        WITH scoped_custs AS (
+          SELECT ${CUSTOMER_LIST_COLS}
+          FROM customers c
+          ${where}
+          ORDER BY c.created_at DESC
+          ${limitClause}
+        ),
+        cust_txns AS (
+          SELECT t.customer_id,
+                 COUNT(*) AS txn_count,
+                 COALESCE(SUM(t.amount), 0) AS total_amount,
+                 MAX(t.created_at) AS last_txn_date,
+                 array_remove(array_agg(DISTINCT t.service_type), NULL) AS services_used
+          FROM transactions t
+          JOIN scoped_custs sc ON sc.id = t.customer_id
+          GROUP BY t.customer_id
+        )
         SELECT c.*, u.name AS added_by_name, rv.name AS reviewed_by_name,
-          COUNT(t.id) AS txn_count,
-          COALESCE(SUM(t.amount),0) AS total_amount,
-          MAX(t.created_at) AS last_txn_date,
-          array_remove(array_agg(DISTINCT t.service_type), NULL) AS services_used
-        FROM customers c
-        LEFT JOIN users u  ON c.added_by   = u.id
-        LEFT JOIN users rv ON c.reviewed_by = rv.id
-        LEFT JOIN transactions t ON t.customer_id = c.id
-        ${where}
-        GROUP BY c.id, u.name, rv.name
-        ORDER BY c.created_at DESC`, params),
+               COALESCE(ct.txn_count, 0)    AS txn_count,
+               COALESCE(ct.total_amount, 0) AS total_amount,
+               ct.last_txn_date,
+               ct.services_used
+        FROM scoped_custs c
+        LEFT JOIN users u      ON c.added_by    = u.id
+        LEFT JOIN users rv     ON c.reviewed_by = rv.id
+        LEFT JOIN cust_txns ct ON ct.customer_id = c.id
+        ORDER BY c.created_at DESC`, listParams),
       pool.query(`
         SELECT
           COUNT(*) AS total,
@@ -368,14 +433,16 @@ router.get('/superadmin/all', authMiddleware, requireRole('is_superadmin'), asyn
           COUNT(*) FILTER (WHERE c.status='approved') AS approved,
           COUNT(*) FILTER (WHERE c.status='pending')  AS pending
         FROM customers c
-        LEFT JOIN users u ON c.added_by = u.id
         GROUP BY c.branch ORDER BY total DESC`),
     ])
-    res.json({
-      customers:    customersR.rows,
-      stats:        statsR.rows[0],
-      branchStats:  branchStatsR.rows,
-    })
+
+    const payload = {
+      customers:   customersR.rows,
+      stats:       statsR.rows[0],
+      branchStats: branchStatsR.rows,
+    }
+    await redis.setex(cacheKey, 60, JSON.stringify(payload))
+    res.json(payload)
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
@@ -712,36 +779,40 @@ router.patch('/:id/approve', authMiddleware, requireRole('is_admin', 'is_employe
   try {
     const r = await pool.query(
       `UPDATE customers SET status='approved', reviewed_by=$1, reviewed_at=NOW()
-       WHERE id=$2 AND status='pending' RETURNING id, name, email, phone, status`,
+       WHERE id=$2 AND LOWER(TRIM(COALESCE(status, '')))='pending'
+       RETURNING id, name, email, phone, branch, status`,
       [req.user.id, req.params.id]
     )
-    if (!r.rows.length) return res.status(404).json({ error: 'Request not found or already reviewed' })
-    await invalidateCustomerCache()
-
-    // Send KYC Approved SMS via MSG91
-    const authKey = process.env.MSG91_AUTH_KEY;
-    const approvedTemplateId = process.env.MSG91_TEMPLATE_KYC_APPROVED;
-    const phone = r.rows[0].phone;
-    
-    if (authKey && approvedTemplateId && phone) {
-      try {
-        const formattedPhone = phone.startsWith('91') && phone.length === 12 ? phone : (phone.length === 10 ? `91${phone}` : phone);
-        console.log(`[MSG91] Sending KYC Approved SMS to ${formattedPhone}`);
-        
-        await axios.post('https://control.msg91.com/api/v5/flow/', {
-          template_id: approvedTemplateId,
-          short_url: "0",
-          recipients: [{ 
-            mobiles: formattedPhone,
-            url: "https://moneyspotfintech.com/login/customer" // Template variable ##url##
-          }]
-        }, { headers: { 'authkey': authKey, 'Content-Type': 'application/json' } });
-      } catch (smsErr) {
-        console.error('Failed to send KYC Approved SMS:', smsErr.response?.data || smsErr.message);
+    if (!r.rows.length) {
+      const existing = await pool.query(
+        'SELECT id, name, email, phone, branch, status FROM customers WHERE id=$1',
+        [req.params.id]
+      )
+      if (!existing.rows.length) {
+        return res.status(404).json({ error: 'Request not found' })
       }
+      const row = existing.rows[0]
+      await invalidateCustomerCache(row.branch)
+      return res.status(409).json({
+        error: `Request was already ${row.status}`,
+        alreadyReviewed: true,
+        status: row.status,
+        customer: row,
+      })
     }
 
-    res.json({ message: 'Customer approved', customer: r.rows[0] })
+    const customer = r.rows[0]
+    await invalidateCustomerCache(customer.branch)
+
+    // Send KYC Approved SMS asynchronously so approval response stays sub-50ms
+    sendMsg91FlowAsync({
+      templateId: process.env.MSG91_TEMPLATE_KYC_APPROVED,
+      phone: customer.phone,
+      variables: { url: 'https://moneyspotfintech.com/login/customer' },
+      label: 'KYC Approved SMS',
+    })
+
+    res.json({ message: 'Customer approved', customer })
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
@@ -750,33 +821,39 @@ router.patch('/:id/reject', authMiddleware, requireRole('is_admin', 'is_employee
   try {
     const r = await pool.query(
       `UPDATE customers SET status='rejected', reviewed_by=$1, reviewed_at=NOW()
-       WHERE id=$2 AND status='pending' RETURNING id, name, email, phone, status`,
+       WHERE id=$2 AND LOWER(TRIM(COALESCE(status, '')))='pending'
+       RETURNING id, name, email, phone, branch, status`,
       [req.user.id, req.params.id]
     )
-    if (!r.rows.length) return res.status(404).json({ error: 'Request not found or already reviewed' })
-    await invalidateCustomerCache()
-
-    // Send KYC Rejected (Resubmission Required) SMS via MSG91
-    const authKey = process.env.MSG91_AUTH_KEY;
-    const rejectTemplateId = process.env.MSG91_TEMPLATE_KYC_RESUBMISSION;
-    const phone = r.rows[0].phone;
-    
-    if (authKey && rejectTemplateId && phone) {
-      try {
-        const formattedPhone = phone.startsWith('91') && phone.length === 12 ? phone : (phone.length === 10 ? `91${phone}` : phone);
-        console.log(`[MSG91] Sending KYC Rejected SMS to ${formattedPhone}`);
-        
-        await axios.post('https://control.msg91.com/api/v5/flow/', {
-          template_id: rejectTemplateId,
-          short_url: "0",
-          recipients: [{ mobiles: formattedPhone }]
-        }, { headers: { 'authkey': authKey, 'Content-Type': 'application/json' } });
-      } catch (smsErr) {
-        console.error('Failed to send KYC Rejected SMS:', smsErr.response?.data || smsErr.message);
+    if (!r.rows.length) {
+      const existing = await pool.query(
+        'SELECT id, name, email, phone, branch, status FROM customers WHERE id=$1',
+        [req.params.id]
+      )
+      if (!existing.rows.length) {
+        return res.status(404).json({ error: 'Request not found' })
       }
+      const row = existing.rows[0]
+      await invalidateCustomerCache(row.branch)
+      return res.status(409).json({
+        error: `Request was already ${row.status}`,
+        alreadyReviewed: true,
+        status: row.status,
+        customer: row,
+      })
     }
 
-    res.json({ message: 'Customer rejected', customer: r.rows[0] })
+    const customer = r.rows[0]
+    await invalidateCustomerCache(customer.branch)
+
+    // Send KYC Rejected SMS asynchronously so rejection response stays fast
+    sendMsg91FlowAsync({
+      templateId: process.env.MSG91_TEMPLATE_KYC_RESUBMISSION,
+      phone: customer.phone,
+      label: 'KYC Rejected SMS',
+    })
+
+    res.json({ message: 'Customer rejected', customer })
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
@@ -861,6 +938,35 @@ router.get('/reminders', authMiddleware, async (req, res) => {
     res.json(r.rows)
   } catch (err) {
     res.status(500).json({ error: err.message })
+  }
+})
+
+// Serve customer profile avatar cleanly without bloating list JSON payloads with raw base64
+router.get('/:id/avatar', async (req, res) => {
+  try {
+    const r = await pool.query('SELECT profile_image_url FROM customers WHERE id=$1', [req.params.id])
+    const raw = r.rows[0]?.profile_image_url
+    if (!raw) return res.status(404).end()
+
+    if (/^(https?:)?\//i.test(raw)) {
+      return res.redirect(302, raw)
+    }
+
+    let mime = 'image/jpeg'
+    let b64 = raw.trim()
+    const match = /^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s.exec(b64)
+    if (match) {
+      mime = match[1]
+      b64 = match[2]
+    }
+    const buf = Buffer.from(b64, 'base64')
+    res.set('Content-Type', mime)
+    res.set('Cache-Control', 'public, max-age=86400')
+    res.set('Cross-Origin-Resource-Policy', 'cross-origin')
+    res.set('Access-Control-Allow-Origin', '*')
+    res.send(buf)
+  } catch (err) {
+    res.status(500).end()
   }
 })
 

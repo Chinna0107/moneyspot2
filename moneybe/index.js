@@ -123,6 +123,7 @@ app.get('/health', async (req, res) => {
 app.use('/auth', authRoutes)
 app.use('/dashboard', dashRoutes)
 app.use('/customers', customerRoutes)
+app.use('/api/customers', customerRoutes)
 app.use('/master', masterRoutes)
 app.use('/superadmin', masterRoutes)
 app.use('/finance', financeRoutes)

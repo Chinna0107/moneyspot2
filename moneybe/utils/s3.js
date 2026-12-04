@@ -173,17 +173,17 @@ const extractKeyFromUrl = (urlOrKey) => {
   const value = urlOrKey.trim()
   if (!value) return null
 
-  if (!/^https?:\/\//i.test(value) && !value.startsWith('/files/')) {
+  if (!/^https?:\/\//i.test(value) && !value.startsWith('/')) {
     return sanitizeKey(value)
   }
 
   try {
-    const pathname = value.startsWith('/files/')
+    const pathname = value.startsWith('/')
       ? value
       : new URL(value).pathname
 
     for (const marker of ['/api/files/', '/upload/files/', '/files/']) {
-      const idx = pathname.indexOf(marker)
+      const idx = pathname.lastIndexOf(marker)
       if (idx !== -1) {
         const encodedKey = pathname.slice(idx + marker.length)
         return sanitizeKey(decodeURIComponent(encodedKey))
@@ -197,8 +197,15 @@ const extractKeyFromUrl = (urlOrKey) => {
     }
 
     const bucket = getBucket()
-    if (bucket && value.includes(`${bucket}.s3`)) {
-      return sanitizeKey(decodeURIComponent(pathname.replace(/^\/+/, '')))
+    if (bucket) {
+      if (value.includes(`${bucket}.s3`)) {
+        return sanitizeKey(decodeURIComponent(pathname.replace(/^\/+/, '')))
+      }
+      // Support path-style S3 URLs: https://s3.<region>.amazonaws.com/<bucket>/<key>
+      const pathStylePrefix = `/${bucket}/`
+      if (/^https?:\/\/s3[.-][a-z0-9-]+\.amazonaws\.com\//i.test(value) && pathname.startsWith(pathStylePrefix)) {
+        return sanitizeKey(decodeURIComponent(pathname.slice(pathStylePrefix.length)))
+      }
     }
   } catch {
     return null
@@ -327,15 +334,27 @@ const serveS3File = async (req, res) => {
       return res.redirect(302, url)
     }
 
+    const bucket = getBucket()
     const getParams = {
-      Bucket: getBucket(),
+      Bucket: bucket,
       Key: key,
     }
     if (req.headers['if-none-match']) {
       getParams.IfNoneMatch = req.headers['if-none-match']
     }
 
-    const s3Obj = await getS3Client().send(new GetObjectCommand(getParams))
+    let s3Obj
+    try {
+      s3Obj = await getS3Client().send(new GetObjectCommand(getParams))
+    } catch (primaryErr) {
+      // Fallback for keys accidentally saved with/without a legacy `<bucket>/` prefix
+      const isNotFound = primaryErr.name === 'NoSuchKey' || primaryErr.$metadata?.httpStatusCode === 404
+      if (!isNotFound || !bucket) throw primaryErr
+      const bucketPrefix = `${bucket}/`
+      const altKey = key.startsWith(bucketPrefix) ? key.slice(bucketPrefix.length) : `${bucketPrefix}${key}`
+      if (!altKey) throw primaryErr
+      s3Obj = await getS3Client().send(new GetObjectCommand({ ...getParams, Key: altKey }))
+    }
     const filename = path.basename(key).replace(/"/g, '')
 
     res.set('Content-Type', s3Obj.ContentType || inferMimeType(key))
@@ -375,7 +394,11 @@ const serveS3File = async (req, res) => {
     if (err.name === 'NoSuchKey' || err.$metadata?.httpStatusCode === 404) {
       return res.status(404).json({ error: 'File not found' })
     }
-    console.error('S3 fetch error:', err.message)
+    if (err.name === 'AccessDenied' || err.$metadata?.httpStatusCode === 403) {
+      console.error(`S3 GetObject AccessDenied [bucket=${getBucket()}]:`, err.message)
+      return res.status(403).json({ error: 'S3 access denied — verify IAM s3:GetObject permission' })
+    }
+    console.error(`S3 fetch error [bucket=${getBucket()}]:`, err.message)
     return res.status(err.statusCode || 500).json({ error: err.message || 'Failed to fetch file' })
   }
 }

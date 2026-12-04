@@ -1,10 +1,11 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import * as XLSX from 'xlsx'
 import Sidebar from '../../components/superadmin/Sidebar'
 import { api } from '../../utils/api'
 import { getTokenByRole } from '../../utils/tokenUtils'
 import { useBranches } from '../../hooks/useSuperAdmin'
 import { useSuperAdminCustomers } from '../../hooks/useLeads'
+import { resolveFileUrl, getDownloadUrl, isPdfUrl } from '../../utils/fileUrl'
 import CustomerHeader from '../../components/shared/CustomerHeader'
 import { getCustomerTier } from '../../utils/tierUtils'
 import { getActivityStatus } from '../../utils/customerBehaviorUtils'
@@ -23,6 +24,8 @@ const STATUS_STYLE = {
   rejected: { bg: '#fee2e2', color: '#dc2626' },
 }
 
+const SA_PAGE_SIZE = 50
+
 export default function SuperAdminCustomers() {
   const [branch, setBranch]       = useState('')
   const [status, setStatus]       = useState('')
@@ -30,6 +33,7 @@ export default function SuperAdminCustomers() {
   const [tierFilter, setTierFilter] = useState('')
   const [volumeFilter, setVolumeFilter] = useState('')
   const [sortOption, setSortOption] = useState('date-desc')
+  const [page, setPage]           = useState(1)
   const [viewCustomer, setViewCustomer] = useState(null)
   const [viewTxns, setViewTxns]   = useState([])
   const [txnLoading, setTxnLoading] = useState(false)
@@ -39,20 +43,16 @@ export default function SuperAdminCustomers() {
   const { branches }              = useBranches()
   const { customers, stats, branchStats, loading, load } = useSuperAdminCustomers(branch, status, search)
 
-  const downloadImage = async (url, filename) => {
-    try {
-      const res  = await fetch(url)
-      const blob = await res.blob()
-      const ext  = blob.type.split('/')[1]?.split('+')[0] || 'jpg'
-      const a    = document.createElement('a')
-      a.href     = URL.createObjectURL(blob)
-      a.download = `${filename}.${ext}`
-      a.click()
-      URL.revokeObjectURL(a.href)
-    } catch {
-      // fallback: open in new tab
-      window.open(url, '_blank')
-    }
+  const downloadImage = (url, filename) => {
+    const dlUrl = getDownloadUrl(url)
+    if (!dlUrl) return
+    const a = document.createElement('a')
+    a.href = dlUrl
+    a.download = filename || 'document'
+    a.rel = 'noopener noreferrer'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
   }
 
   const openCustomer = async (c) => {
@@ -80,7 +80,7 @@ export default function SuperAdminCustomers() {
     setTagging(false)
   }
 
-  const filteredCustomers = customers.filter(c => {
+  const filteredCustomers = useMemo(() => customers.filter(c => {
     const amt = parseFloat(c.total_amount) || 0;
     if (tierFilter && !getCustomerTier(amt).label.includes(tierFilter)) return false;
     if (volumeFilter === '0-50k' && amt >= 50000) return false;
@@ -100,7 +100,16 @@ export default function SuperAdminCustomers() {
       case 'name-desc': return (b.name || '').localeCompare(a.name || '');
       default: return 0;
     }
-  });
+  }), [customers, tierFilter, volumeFilter, sortOption]);
+
+  useEffect(() => { setPage(1) }, [branch, status, search, tierFilter, volumeFilter, sortOption])
+
+  const totalPages = Math.max(1, Math.ceil(filteredCustomers.length / SA_PAGE_SIZE))
+  const safePage = Math.min(page, totalPages)
+  const pagedCustomers = useMemo(
+    () => filteredCustomers.slice((safePage - 1) * SA_PAGE_SIZE, safePage * SA_PAGE_SIZE),
+    [filteredCustomers, safePage]
+  )
 
   const exportExcel = () => {
     if (!filteredCustomers.length) return alert('No customers to export')
@@ -320,7 +329,7 @@ export default function SuperAdminCustomers() {
                     <tr><th>Name</th><th>Phone</th><th>PAN</th><th>Branch</th><th>Tier</th><th>Activity</th><th>Source</th><th>Coins</th><th>Documents</th><th>Added By</th><th>Txns</th><th>Total Amount</th><th>Status</th><th>Date</th></tr>
                   </thead>
                   <tbody>
-                    {filteredCustomers.map(c => {
+                    {pagedCustomers.map(c => {
                       const ss = STATUS_STYLE[c.status] || STATUS_STYLE.pending
                       return (
                         <tr key={c.id} onClick={() => openCustomer(c)} style={{ cursor: 'pointer' }}
@@ -352,13 +361,19 @@ export default function SuperAdminCustomers() {
                           <td>
                             <div className="ci-doc-thumbs">
                               {c.aadhar_img_url
-                                ? <img src={c.aadhar_img_url} alt="Aadhar" className="ci-thumb" title="Aadhar" onClick={e => { e.stopPropagation(); setLightbox({ url: c.aadhar_img_url, label: `${c.name} — Aadhar` }) }} />
+                                ? isPdfUrl(c.aadhar_img_url)
+                                  ? <button className="ci-doc-pdf" onClick={e => { e.stopPropagation(); setLightbox({ url: c.aadhar_img_url, label: `${c.name} — Aadhar` }) }}>📄</button>
+                                  : <img src={resolveFileUrl(c.aadhar_img_url)} alt="Aadhar" className="ci-thumb" title="Aadhar" loading="lazy" onClick={e => { e.stopPropagation(); setLightbox({ url: c.aadhar_img_url, label: `${c.name} — Aadhar` }) }} />
                                 : <span className="ci-no-doc">No Aadhar</span>}
                               {c.pan_img_url
-                                ? <img src={c.pan_img_url} alt="PAN" className="ci-thumb" title="PAN" onClick={e => { e.stopPropagation(); setLightbox({ url: c.pan_img_url, label: `${c.name} — PAN` }) }} />
+                                ? isPdfUrl(c.pan_img_url)
+                                  ? <button className="ci-doc-pdf" onClick={e => { e.stopPropagation(); setLightbox({ url: c.pan_img_url, label: `${c.name} — PAN` }) }}>📄</button>
+                                  : <img src={resolveFileUrl(c.pan_img_url)} alt="PAN" className="ci-thumb" title="PAN" loading="lazy" onClick={e => { e.stopPropagation(); setLightbox({ url: c.pan_img_url, label: `${c.name} — PAN` }) }} />
                                 : <span className="ci-no-doc">No PAN</span>}
                               {c.card_front_img_url
-                                ? <img src={c.card_front_img_url} alt="Card" className="ci-thumb" title="Card Front" onClick={e => { e.stopPropagation(); setLightbox({ url: c.card_front_img_url, label: `${c.name} — Card Front` }) }} />
+                                ? isPdfUrl(c.card_front_img_url)
+                                  ? <button className="ci-doc-pdf" onClick={e => { e.stopPropagation(); setLightbox({ url: c.card_front_img_url, label: `${c.name} — Card Front` }) }}>📄</button>
+                                  : <img src={resolveFileUrl(c.card_front_img_url)} alt="Card" className="ci-thumb" title="Card Front" loading="lazy" onClick={e => { e.stopPropagation(); setLightbox({ url: c.card_front_img_url, label: `${c.name} — Card Front` }) }} />
                                 : <span className="ci-no-doc">No Card</span>}
                             </div>
                           </td>
@@ -372,6 +387,16 @@ export default function SuperAdminCustomers() {
                     })}
                   </tbody>
                 </table>
+              )}
+              {totalPages > 1 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', borderTop: '1px solid #f1f5f9', fontSize: 12, color: '#64748b' }}>
+                  <span>Showing {(safePage - 1) * SA_PAGE_SIZE + 1}–{Math.min(safePage * SA_PAGE_SIZE, filteredCustomers.length)} of {filteredCustomers.length}</span>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button className="sa-btn sa-btn-sm" disabled={safePage <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}>← Prev</button>
+                    <span style={{ alignSelf: 'center', fontWeight: 700, color: '#402070' }}>Page {safePage} / {totalPages}</span>
+                    <button className="sa-btn sa-btn-sm" disabled={safePage >= totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}>Next →</button>
+                  </div>
+                </div>
               )}
             </div>
           </div>
@@ -462,21 +487,26 @@ export default function SuperAdminCustomers() {
                     {[{ url: viewCustomer.aadhar_img_url, label: 'Aadhar Card', icon: '🪪', key: 'aadhar' },
                       { url: viewCustomer.pan_img_url,        label: 'PAN Card',    icon: '🆔', key: 'pan' },
                       { url: viewCustomer.card_front_img_url, label: 'Card Front',  icon: '🏧', key: 'card' },
-                    ].filter(d => d.url).map(d => (
+                    ].filter(d => d.url).map(d => {
+                      const resolvedUrl = resolveFileUrl(d.url)
+                      return (
                       <div key={d.key} style={{ background: '#f8fafc', borderRadius: 12, overflow: 'hidden', border: '1.5px solid #e2e8f0' }}>
-                        {/* Image */}
+                        {/* Preview */}
                         <div style={{ position: 'relative' }}>
-                          <img src={d.url} alt={d.label}
-                            onClick={() => setLightbox({ url: d.url, label: `${viewCustomer.name} — ${d.label}`, filename: `${viewCustomer.name}_${d.key}` })}
-                            style={{ width: '100%', height: 120, objectFit: 'cover', cursor: 'pointer', display: 'block', transition: 'opacity 0.2s' }}
-                            onMouseEnter={e => e.currentTarget.style.opacity = '0.85'}
-                            onMouseLeave={e => e.currentTarget.style.opacity = '1'}
-                          />
-                          {/* Overlay zoom hint */}
-                          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: 0, transition: 'opacity 0.2s', pointerEvents: 'none' }}
-                            className="doc-zoom-hint">
-                            <span style={{ background: 'rgba(0,0,0,0.5)', color: '#fff', borderRadius: 20, padding: '4px 10px', fontSize: 11, fontWeight: 700 }}>🔍 View</span>
-                          </div>
+                          {isPdfUrl(resolvedUrl) ? (
+                            <div onClick={() => setLightbox({ url: d.url, label: `${viewCustomer.name} — ${d.label}`, filename: `${viewCustomer.name}_${d.key}` })}
+                              style={{ height: 120, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#402070', cursor: 'pointer', gap: 4 }}>
+                              <span style={{ fontSize: 30 }}>📄</span>
+                              <span style={{ fontSize: 11, fontWeight: 700 }}>View PDF</span>
+                            </div>
+                          ) : (
+                            <img src={resolvedUrl} alt={d.label}
+                              onClick={() => setLightbox({ url: d.url, label: `${viewCustomer.name} — ${d.label}`, filename: `${viewCustomer.name}_${d.key}` })}
+                              style={{ width: '100%', height: 120, objectFit: 'cover', cursor: 'pointer', display: 'block', transition: 'opacity 0.2s' }}
+                              onMouseEnter={e => e.currentTarget.style.opacity = '0.85'}
+                              onMouseLeave={e => e.currentTarget.style.opacity = '1'}
+                            />
+                          )}
                         </div>
                         {/* Label + actions */}
                         <div style={{ padding: '8px 10px' }}>
@@ -495,7 +525,7 @@ export default function SuperAdminCustomers() {
                           </div>
                         </div>
                       </div>
-                    ))}
+                    )})}
                   </div>
                 </>
               )}
@@ -556,24 +586,35 @@ export default function SuperAdminCustomers() {
         </div>
       )}
 
-      {lightbox && (
-        <div className="ci-lightbox" onClick={() => setLightbox(null)}>
-          <div className="ci-lightbox-box" onClick={e => e.stopPropagation()}>
-            <div className="ci-lightbox-header">
-              <span>{lightbox.label}</span>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <button
-                  onClick={() => downloadImage(lightbox.url, lightbox.filename || lightbox.label)}
-                  style={{ background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', color: '#fff', padding: '4px 12px', borderRadius: 6, cursor: 'pointer', fontSize: 12, fontWeight: 700, fontFamily: 'inherit' }}>
-                  ⬇ Download
-                </button>
-                <button onClick={() => setLightbox(null)}>✕</button>
+      {lightbox && (() => {
+        const docUrl = resolveFileUrl(lightbox.url)
+        return (
+          <div className="ci-lightbox" onClick={() => setLightbox(null)}>
+            <div className="ci-lightbox-box" onClick={e => e.stopPropagation()}>
+              <div className="ci-lightbox-header">
+                <span>{lightbox.label}</span>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <a href={docUrl} target="_blank" rel="noopener noreferrer"
+                    style={{ background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', color: '#fff', padding: '4px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, textDecoration: 'none' }}>
+                    Open ↗
+                  </a>
+                  <button
+                    onClick={() => downloadImage(lightbox.url, lightbox.filename || lightbox.label)}
+                    style={{ background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', color: '#fff', padding: '4px 12px', borderRadius: 6, cursor: 'pointer', fontSize: 12, fontWeight: 700, fontFamily: 'inherit' }}>
+                    ⬇ Download
+                  </button>
+                  <button onClick={() => setLightbox(null)}>✕</button>
+                </div>
               </div>
+              {isPdfUrl(docUrl) ? (
+                <iframe src={docUrl} title={lightbox.label} style={{ width: '100%', height: '70vh', border: 'none', background: '#fff' }} />
+              ) : (
+                <img src={docUrl} alt={lightbox.label} className="ci-lightbox-img" />
+              )}
             </div>
-            <img src={lightbox.url} alt={lightbox.label} className="ci-lightbox-img" />
           </div>
-        </div>
-      )}
+        )
+      })()}
     </div>
   )
 }

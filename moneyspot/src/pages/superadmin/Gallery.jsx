@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react'
 import Sidebar from '../../components/superadmin/Sidebar'
 import { api, apiUpload } from '../../utils/api'
 import { getTokenByRole } from '../../utils/tokenUtils'
+import { resolveFileUrl } from '../../utils/fileUrl'
 import { MdPhotoLibrary, MdUpload, MdEdit, MdDelete, MdClose, MdFilterList, MdAdd } from 'react-icons/md'
 import './superadmin.css'
 import './Gallery.css'
@@ -192,7 +193,7 @@ export default function GalleryAdmin() {
               {filtered.map(photo => (
                 <div key={photo.id} className="gallery-item">
                   <div className="gallery-img-wrap" onClick={() => setLightbox(photo)}>
-                    <img src={photo.image_url} alt={photo.title || photo.tag} loading="lazy" />
+                    <img src={resolveFileUrl(photo.image_url)} alt={photo.title || photo.tag} loading="lazy" />
                     <div className="gallery-overlay">
                       <span className="gallery-view-icon">🔍</span>
                     </div>
@@ -231,7 +232,7 @@ export default function GalleryAdmin() {
               {/* Image Upload */}
               <div className="gallery-upload-zone" onClick={() => fileRef.current.click()}>
                 {form.image_url ? (
-                  <img src={form.image_url} alt="preview" className="gallery-upload-preview" />
+                  <img src={resolveFileUrl(form.image_url)} alt="preview" className="gallery-upload-preview" />
                 ) : uploadProgress ? (
                   <div className="gallery-upload-placeholder">
                     <div className="gallery-upload-spinner" />
@@ -302,7 +303,7 @@ export default function GalleryAdmin() {
               <h2>✏️ Edit Photo</h2>
               <button className="sa-modal-close" onClick={() => setEditPhoto(null)}><MdClose /></button>
             </div>
-            <img src={editPhoto.image_url} alt="" style={{ width: '100%', maxHeight: 200, objectFit: 'cover', borderRadius: 10, marginBottom: 16 }} />
+            <img src={resolveFileUrl(editPhoto.image_url)} alt="" style={{ width: '100%', maxHeight: 200, objectFit: 'cover', borderRadius: 10, marginBottom: 16 }} />
             <form onSubmit={handleEditSave}>
               <div className="sa-form-grid">
                 <div className="sa-form-group">
@@ -339,7 +340,7 @@ export default function GalleryAdmin() {
       {lightbox && (
         <div className="gallery-lightbox" onClick={() => setLightbox(null)}>
           <button className="gallery-lightbox-close" onClick={() => setLightbox(null)}><MdClose /></button>
-          <img src={lightbox.image_url} alt={lightbox.title} onClick={e => e.stopPropagation()} />
+          <img src={resolveFileUrl(lightbox.image_url)} alt={lightbox.title} onClick={e => e.stopPropagation()} />
           <div className="gallery-lightbox-info">
             <span className="gallery-lightbox-tag">{lightbox.tag}</span>
             {lightbox.title && <h3>{lightbox.title}</h3>}

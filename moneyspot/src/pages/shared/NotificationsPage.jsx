@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { useNotifications } from '../../hooks/useNotifications'
+import { resolveFileUrl } from '../../utils/fileUrl'
 import './NotificationsPage.css'
 
 const timeAgo = (date) => {
@@ -70,7 +71,7 @@ export default function NotificationsPage({ role, Sidebar, layout = 'sidebar' })
                 onClick={() => handleOpen(n)}>
                 <div className="np-item-avatar">
                   {n.image_url
-                    ? <img src={n.image_url} alt="" onError={e => { e.currentTarget.style.display = 'none' }} />
+                    ? <img src={resolveFileUrl(n.image_url)} alt="" onError={e => { e.currentTarget.style.display = 'none' }} />
                     : <span>🔔</span>}
                   {!n.is_read && <div className="np-item-dot" />}
                 </div>
@@ -98,7 +99,7 @@ export default function NotificationsPage({ role, Sidebar, layout = 'sidebar' })
             <div className="np-detail">
               {selected.image_url && (
                 <div className="np-detail-img-wrap">
-                  <img src={selected.image_url} alt={selected.title}
+                  <img src={resolveFileUrl(selected.image_url)} alt={selected.title}
                     onError={e => { e.currentTarget.parentElement.style.display = 'none' }} />
                 </div>
               )}

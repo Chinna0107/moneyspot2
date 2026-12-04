@@ -163,7 +163,7 @@ function EmployeeDetailModal({ emp, onClose }) {
           <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start' }}>
             <div style={{ display:'flex', alignItems:'center', gap:14 }}>
               {emp.photo_url
-                ? <img src={emp.photo_url} alt={emp.name} style={{ width:52, height:52, borderRadius:'50%', objectFit:'cover', border:'2px solid rgba(255,255,255,0.3)' }} />
+                ? <img src={resolveFileUrl(emp.photo_url)} alt={emp.name} style={{ width:52, height:52, borderRadius:'50%', objectFit:'cover', border:'2px solid rgba(255,255,255,0.3)' }} />
                 : <div style={{ width:52, height:52, borderRadius:'50%', background:'rgba(255,255,255,0.15)', display:'flex', alignItems:'center', justifyContent:'center', fontSize:22, fontWeight:900, color:'#d4af37' }}>
                     {emp.name?.[0]?.toUpperCase()}
                   </div>
@@ -603,7 +603,7 @@ export default function AdminEmployeeDetails() {
                         <td>
                           <div style={{ display:'flex', alignItems:'center', gap:8 }}>
                             {e.photo_url
-                              ? <img src={e.photo_url} alt={e.name} style={{ width:30, height:30, borderRadius:'50%', objectFit:'cover', flexShrink:0 }} />
+                              ? <img src={resolveFileUrl(e.photo_url)} alt={e.name} loading="lazy" style={{ width:30, height:30, borderRadius:'50%', objectFit:'cover', flexShrink:0 }} />
                               : <div style={{ width:30, height:30, borderRadius:'50%', background:'linear-gradient(135deg,#402070,#c02040)', display:'flex', alignItems:'center', justifyContent:'center', fontSize:13, fontWeight:900, color:'#fff', flexShrink:0 }}>{e.name?.[0]?.toUpperCase()}</div>
                             }
                             <div>

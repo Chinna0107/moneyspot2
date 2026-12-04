@@ -4,6 +4,7 @@ import { getTokenByRole } from '../../utils/tokenUtils'
 import { api } from '../../utils/api'
 import config from '../../config'
 import { useNotifications } from '../../hooks/useNotifications'
+import { resolveFileUrl } from '../../utils/fileUrl'
 import './superadmin.css'
 
 const auth = () => ({ Authorization: `Bearer ${getTokenByRole('superadmin')}` })
@@ -129,7 +130,7 @@ export default function Notifications() {
                     </div>
                     {form.image_url && (
                       <div style={{ marginTop: 10, borderRadius: 10, overflow: 'hidden', border: '1.5px solid rgba(64,32,112,0.15)', maxWidth: 360 }}>
-                        <img src={form.image_url} alt="preview"
+                        <img src={resolveFileUrl(form.image_url)} alt="preview"
                           style={{ width: '100%', maxHeight: 200, objectFit: 'cover', display: 'block' }} />
                       </div>
                     )}
@@ -153,7 +154,7 @@ export default function Notifications() {
               ) : notifications.map(n => (
                 <div key={n.id} style={{ display: 'flex', gap: 14, padding: '16px 20px', borderBottom: '1px solid #f1f5f9', alignItems: 'flex-start' }}>
                   <div style={{ width: 40, height: 40, borderRadius: '50%', background: '#ede9fe', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, flexShrink: 0, overflow: 'hidden' }}>
-                    {n.image_url ? <img src={n.image_url} alt="" style={{ width: 40, height: 40, objectFit: 'cover' }} onError={e => { e.currentTarget.style.display='none' }} /> : '🔔'}
+                    {n.image_url ? <img src={resolveFileUrl(n.image_url)} alt="" style={{ width: 40, height: 40, objectFit: 'cover' }} onError={e => { e.currentTarget.style.display='none' }} /> : '🔔'}
                   </div>
                   <div style={{ flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
@@ -165,7 +166,7 @@ export default function Notifications() {
                     <div style={{ fontSize: 13, color: '#64748b' }}>{n.message}</div>
                     {n.image_url && (
                       <div style={{ marginTop: 10, borderRadius: 10, overflow: 'hidden', maxWidth: 320, border: '1px solid #e2e8f0' }}>
-                        <img src={n.image_url} alt="notification"
+                        <img src={resolveFileUrl(n.image_url)} alt="notification"
                           style={{ width: '100%', maxHeight: 160, objectFit: 'cover', display: 'block' }}
                           onError={e => { e.currentTarget.parentElement.style.display = 'none' }} />
                       </div>

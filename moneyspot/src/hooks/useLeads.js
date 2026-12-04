@@ -56,25 +56,50 @@ export function useLeads(filterStatus = '', filterType = '') {
 }
 
 // ── useSuperAdminCustomers ────────────────────────────────────
+const superAdminCustCache = new Map()
+
 export function useSuperAdminCustomers(branch = '', status = '', search = '') {
-  const [data, setData]       = useState(null)
-  const [loading, setLoading] = useState(true)
+  const queryKey = `${branch}|${status}|${search}`
+  const cachedInit = superAdminCustCache.get(queryKey)
+  const [data, setData]       = useState(() => (cachedInit && Date.now() < cachedInit.exp ? cachedInit.data : null))
+  const [loading, setLoading] = useState(!(cachedInit && Date.now() < cachedInit.exp))
   const [error, setError]     = useState('')
 
   const authSA = () => ({ Authorization: `Bearer ${getTokenByRole('superadmin')}` })
 
-  const load = useCallback(() => {
-    setLoading(true)
+  const fetchCustomers = useCallback((force = false) => {
     const p = new URLSearchParams()
     if (branch) p.set('branch', branch)
     if (status) p.set('status', status)
     if (search) p.set('search', search)
+    const key = `${branch}|${status}|${search}`
+    const hit = !force ? superAdminCustCache.get(key) : null
+    if (hit && Date.now() < hit.exp) {
+      setData(hit.data)
+      setLoading(false)
+      return
+    }
+    if (!data) setLoading(true)
     api(`/customers/superadmin/all?${p}`, { headers: authSA() })
-      .then(d => { setData(d); setLoading(false); setError('') })
+      .then(d => {
+        superAdminCustCache.set(key, { data: d, exp: Date.now() + 60 * 1000 })
+        setData(d)
+        setLoading(false)
+        setError('')
+      })
       .catch(e => { setError(e.message); setLoading(false) })
   }, [branch, status, search])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    const delay = search ? 250 : 0
+    const t = setTimeout(() => fetchCustomers(false), delay)
+    return () => clearTimeout(t)
+  }, [fetchCustomers, search])
+
+  const load = useCallback(() => {
+    superAdminCustCache.clear()
+    fetchCustomers(true)
+  }, [fetchCustomers])
 
   return {
     customers:   data?.customers   ?? [],

@@ -1,10 +1,10 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import AdminSidebar from '../../components/admin/AdminSidebar'
 import { useCustomerRequests } from '../../hooks/useCustomers'
 import { api } from '../../utils/api'
 import { getTokenByRole } from '../../utils/tokenUtils'
 import config from '../../config'
-import { resolveFileUrl, isPdfUrl } from '../../utils/fileUrl'
+import { resolveFileUrl, getDownloadUrl, isPdfUrl } from '../../utils/fileUrl'
 import CustomerHeader from '../../components/shared/CustomerHeader'
 import CustomerFilterPanel from '../../components/shared/CustomerFilterPanel'
 import '../../pages/dashboard.css'
@@ -415,7 +415,10 @@ function CustomerDetailModal({ customer: c, onClose, onUpdate }) {
                       <div style={{ fontSize: 12, fontWeight: 700, color: '#402070', padding: '8px 12px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <span>{d.label}</span>
                         {url && !editing && (
-                          <a href={url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 10, color: '#402070', textDecoration: 'none' }}>🔗</a>
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                            <a href={getDownloadUrl(rawUrl)} download title="Download" style={{ fontSize: 11, color: '#402070', textDecoration: 'none', fontWeight: 700 }}>⬇</a>
+                            <a href={url} target="_blank" rel="noopener noreferrer" title="Open in new tab" style={{ fontSize: 10, color: '#402070', textDecoration: 'none' }}>🔗</a>
+                          </div>
                         )}
                       </div>
                       {url ? (
@@ -557,6 +560,7 @@ function CustomerDetailModal({ customer: c, onClose, onUpdate }) {
                 <span style={{ color: '#fff', fontWeight: 700, fontSize: 14 }}>{lightbox.label}</span>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <a href={docUrl} target="_blank" rel="noopener noreferrer" style={{ color: '#fff', fontSize: 12, textDecoration: 'underline', fontWeight: 600 }}>Open ↗</a>
+                  <a href={getDownloadUrl(lightbox.url)} download style={{ color: '#fff', fontSize: 12, textDecoration: 'none', fontWeight: 700, background: 'rgba(255,255,255,0.18)', padding: '3px 10px', borderRadius: 6 }}>⬇ Download</a>
                   <button onClick={() => setLightbox(null)} style={{ background: 'rgba(255,255,255,0.15)', border: 'none', color: '#fff', width: 28, height: 28, borderRadius: '50%', cursor: 'pointer' }}>✕</button>
                 </div>
               </div>
@@ -573,18 +577,31 @@ function CustomerDetailModal({ customer: c, onClose, onUpdate }) {
   )
 }
 
+const ADMIN_PAGE_SIZE = 50
+
 export default function AdminCustomers() {
-  const { all, loading, error, msg, approve, reject, updateCustomer } = useCustomerRequests()
+  const { all, allLoading: loading, reviewingId, error, msg, approve, reject, updateCustomer } = useCustomerRequests()
   const [search,     setSearch]     = useState('')
   const [selected,   setSelected]   = useState(null)
   const [lightbox,   setLightbox]   = useState(null)
   const [panelFilteredCustomers, setPanelFilteredCustomers] = useState([])
+  const [page, setPage] = useState(1)
 
-  const filtered = panelFilteredCustomers.filter(c => {
+  const filtered = useMemo(() => {
     const q = search.toLowerCase()
-    const matchSearch = !q || c.name?.toLowerCase().includes(q) || c.phone?.includes(q) || c.pan?.toLowerCase().includes(q) || c.email?.toLowerCase().includes(q)
-    return matchSearch
-  })
+    return panelFilteredCustomers.filter(c =>
+      !q || c.name?.toLowerCase().includes(q) || c.phone?.includes(q) || c.pan?.toLowerCase().includes(q) || c.email?.toLowerCase().includes(q)
+    )
+  }, [panelFilteredCustomers, search])
+
+  useEffect(() => { setPage(1) }, [search, panelFilteredCustomers])
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / ADMIN_PAGE_SIZE))
+  const safePage = Math.min(page, totalPages)
+  const pagedCustomers = useMemo(
+    () => filtered.slice((safePage - 1) * ADMIN_PAGE_SIZE, safePage * ADMIN_PAGE_SIZE),
+    [filtered, safePage]
+  )
 
   const counts = {
     total:    all.length,
@@ -644,7 +661,7 @@ export default function AdminCustomers() {
                     <tr><th>#</th><th>Name</th><th>Phone</th><th>PAN</th><th>Aadhar</th><th>Branch</th><th>Source</th><th>Coins</th><th>Documents</th><th>Status</th><th>Added By</th><th>Actions</th></tr>
                   </thead>
                   <tbody>
-                    {filtered.map(c => (
+                    {pagedCustomers.map(c => (
                       <tr key={c.id} onClick={() => setSelected(c)} style={{ cursor: 'pointer' }}
                         onMouseEnter={e => e.currentTarget.style.background = '#f0f2f8'}
                         onMouseLeave={e => e.currentTarget.style.background = ''}>
@@ -662,16 +679,22 @@ export default function AdminCustomers() {
                         <td onClick={e => e.stopPropagation()}>
                           <div style={{ display: 'flex', gap: 4 }}>
                             {c.aadhar_img_url
-                              ? <img src={resolveFileUrl(c.aadhar_img_url)} alt="Aadhar" onClick={() => setLightbox({ url: c.aadhar_img_url, label: `${c.name} — Aadhaar` })}
-                                  style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 4, cursor: 'pointer', border: '1.5px solid #e2e8f0' }} />
+                              ? isPdfUrl(c.aadhar_img_url)
+                                ? <button className="req-doc-btn" onClick={() => setLightbox({ url: c.aadhar_img_url, label: `${c.name} — Aadhaar` })}>📄</button>
+                                : <img src={resolveFileUrl(c.aadhar_img_url)} alt="Aadhar" loading="lazy" onClick={() => setLightbox({ url: c.aadhar_img_url, label: `${c.name} — Aadhaar` })}
+                                    style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 4, cursor: 'pointer', border: '1.5px solid #e2e8f0' }} />
                               : <span style={{ fontSize: 10, color: '#9ca3af', background: '#f8fafc', padding: '2px 6px', borderRadius: 4 }}>No Aadhar</span>}
                             {c.pan_img_url
-                              ? <img src={resolveFileUrl(c.pan_img_url)} alt="PAN" onClick={() => setLightbox({ url: c.pan_img_url, label: `${c.name} — PAN` })}
-                                  style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 4, cursor: 'pointer', border: '1.5px solid #e2e8f0' }} />
+                              ? isPdfUrl(c.pan_img_url)
+                                ? <button className="req-doc-btn" onClick={() => setLightbox({ url: c.pan_img_url, label: `${c.name} — PAN` })}>📄</button>
+                                : <img src={resolveFileUrl(c.pan_img_url)} alt="PAN" loading="lazy" onClick={() => setLightbox({ url: c.pan_img_url, label: `${c.name} — PAN` })}
+                                    style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 4, cursor: 'pointer', border: '1.5px solid #e2e8f0' }} />
                               : <span style={{ fontSize: 10, color: '#9ca3af', background: '#f8fafc', padding: '2px 6px', borderRadius: 4 }}>No PAN</span>}
                             {c.card_front_img_url
-                              ? <img src={resolveFileUrl(c.card_front_img_url)} alt="Card" onClick={() => setLightbox({ url: c.card_front_img_url, label: `${c.name} — Card` })}
-                                  style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 4, cursor: 'pointer', border: '1.5px solid #e2e8f0' }} />
+                              ? isPdfUrl(c.card_front_img_url)
+                                ? <button className="req-doc-btn" onClick={() => setLightbox({ url: c.card_front_img_url, label: `${c.name} — Card` })}>📄</button>
+                                : <img src={resolveFileUrl(c.card_front_img_url)} alt="Card" loading="lazy" onClick={() => setLightbox({ url: c.card_front_img_url, label: `${c.name} — Card` })}
+                                    style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 4, cursor: 'pointer', border: '1.5px solid #e2e8f0' }} />
                               : <span style={{ fontSize: 10, color: '#9ca3af', background: '#f8fafc', padding: '2px 6px', borderRadius: 4 }}>No Card</span>}
                           </div>
                         </td>
@@ -684,8 +707,8 @@ export default function AdminCustomers() {
                         <td onClick={e => e.stopPropagation()}>
                           {c.status === 'pending' ? (
                             <div style={{ display: 'flex', gap: 4 }}>
-                              <button className="dash-btn dash-btn-success dash-btn-sm" onClick={() => approve(c.id)}>✅</button>
-                              <button className="dash-btn dash-btn-danger  dash-btn-sm" onClick={() => reject(c.id)}>❌</button>
+                              <button className="dash-btn dash-btn-success dash-btn-sm" disabled={reviewingId === c.id} onClick={() => approve(c.id)}>✅</button>
+                              <button className="dash-btn dash-btn-danger  dash-btn-sm" disabled={reviewingId === c.id} onClick={() => reject(c.id)}>❌</button>
                             </div>
                           ) : (
                             <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
@@ -701,9 +724,19 @@ export default function AdminCustomers() {
                         </td>
                       </tr>
                     ))}
-                    {!filtered.length && <tr><td colSpan={11} className="dash-empty">No customers found</td></tr>}
+                    {!filtered.length && <tr><td colSpan={12} className="dash-empty">No customers found</td></tr>}
                   </tbody>
                 </table>
+              )}
+              {totalPages > 1 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', borderTop: '1px solid #f1f5f9', fontSize: 12, color: '#64748b' }}>
+                  <span>Showing {(safePage - 1) * ADMIN_PAGE_SIZE + 1}–{Math.min(safePage * ADMIN_PAGE_SIZE, filtered.length)} of {filtered.length}</span>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button className="dash-btn dash-btn-sm" disabled={safePage <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}>← Prev</button>
+                    <span style={{ alignSelf: 'center', fontWeight: 700, color: '#402070' }}>Page {safePage} / {totalPages}</span>
+                    <button className="dash-btn dash-btn-sm" disabled={safePage >= totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}>Next →</button>
+                  </div>
+                </div>
               )}
             </div>
           </div>
@@ -721,6 +754,7 @@ export default function AdminCustomers() {
                 <span style={{ color: '#fff', fontWeight: 700 }}>{lightbox.label}</span>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <a href={docUrl} target="_blank" rel="noopener noreferrer" style={{ color: '#fff', fontSize: 12, textDecoration: 'underline', fontWeight: 600 }}>Open ↗</a>
+                  <a href={getDownloadUrl(lightbox.url)} download style={{ color: '#fff', fontSize: 12, textDecoration: 'none', fontWeight: 700, background: 'rgba(255,255,255,0.18)', padding: '3px 10px', borderRadius: 6 }}>⬇ Download</a>
                   <button onClick={() => setLightbox(null)} style={{ background: 'rgba(255,255,255,0.15)', border: 'none', color: '#fff', width: 28, height: 28, borderRadius: '50%', cursor: 'pointer' }}>✕</button>
                 </div>
               </div>

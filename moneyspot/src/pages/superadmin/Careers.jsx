@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react'
 import Sidebar from '../../components/superadmin/Sidebar'
 import { api, apiUpload } from '../../utils/api'
 import { getTokenByRole } from '../../utils/tokenUtils'
+import { resolveFileUrl } from '../../utils/fileUrl'
 import { MdWork, MdAdd, MdEdit, MdDelete, MdClose, MdToggleOn, MdToggleOff, MdLocationOn, MdBusiness } from 'react-icons/md'
 import './superadmin.css'
 import './Careers.css'
@@ -316,7 +317,7 @@ export default function CareersAdmin() {
                 <label>Job Image</label>
                 {form.image_url ? (
                   <div style={{ position: 'relative', width: '100%', height: 160, borderRadius: 8, overflow: 'hidden', border: '1px solid #e2e8f0' }}>
-                    <img src={form.image_url} alt="Job" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    <img src={resolveFileUrl(form.image_url)} alt="Job" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                     <button
                       type="button"
                       onClick={() => setForm(f => ({ ...f, image_url: '' }))}

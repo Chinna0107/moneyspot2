@@ -1,6 +1,7 @@
 import React from 'react';
 import { getCustomerTier } from '../../utils/tierUtils';
 import { getActivityStatus, getBehaviorTags } from '../../utils/customerBehaviorUtils';
+import { resolveAvatarUrl } from '../../utils/fileUrl';
 
 const fmtVal = n => { 
   const v = parseFloat(n) || 0; 
@@ -43,10 +44,7 @@ export default function CustomerHeader({ customer, txns = [], dark = false, styl
   const subTextColor = dark ? 'rgba(255,255,255,0.7)' : '#475569';
   const dividerColor = dark ? 'rgba(255,255,255,0.2)' : '#cbd5e1';
 
-  let profilePic = customer.profile_image_url;
-  if (profilePic && !profilePic.startsWith('http') && !profilePic.startsWith('data:image')) {
-    profilePic = `data:image/jpeg;base64,${profilePic}`;
-  }
+  const profilePic = resolveAvatarUrl(customer.profile_image_url);
 
   return (
     <div style={{ display: 'flex', alignItems: 'flex-start', gap: '16px', ...style }}>

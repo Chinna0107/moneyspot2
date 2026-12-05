@@ -4,15 +4,46 @@ const axios = require('axios');
 // Temporary in-memory store for OTPs (in production, use Redis or DB)
 const otpStore = {};
 
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST || 'smtp.gmail.com',
-  port: process.env.SMTP_PORT || 587,
-  secure: false, // true for 465, false for other ports
-  auth: {
-    user: process.env.SMTP_USER || process.env.EMAIL_USER,
-    pass: process.env.SMTP_PASS || process.env.EMAIL_PASS,
-  },
-});
+const getSmtpCredentials = () => ({
+  host: (process.env.SMTP_HOST || 'smtp.gmail.com').trim(),
+  port: Number(process.env.SMTP_PORT) || 587,
+  user: (process.env.SMTP_USER || process.env.EMAIL_USER || '').trim(),
+  pass: (process.env.SMTP_PASS || process.env.EMAIL_PASS || '').trim(),
+})
+
+const createSmtpTransporter = (portOverride) => {
+  const { host, port, user, pass } = getSmtpCredentials()
+  const activePort = Number(portOverride) || port
+  return nodemailer.createTransport({
+    host,
+    port: activePort,
+    secure: activePort === 465,
+    auth: { user, pass },
+    connectionTimeout: 8000,
+    greetingTimeout: 8000,
+    socketTimeout: 10000,
+  })
+}
+
+const sendViaSmtpWithFallback = async (mailOptions) => {
+  const { port } = getSmtpCredentials()
+  const portsToTry = Array.from(new Set([port, 587, 465].filter(Boolean)))
+  let lastErr = null
+
+  for (const candidatePort of portsToTry) {
+    try {
+      const t = createSmtpTransporter(candidatePort)
+      return await t.sendMail(mailOptions)
+    } catch (err) {
+      lastErr = err
+      const isConnErr = ['ECONNREFUSED', 'ETIMEDOUT', 'ESOCKET', 'ECONNRESET', 'EHOSTUNREACH'].includes(err.code)
+        || /ECONNREFUSED|ETIMEDOUT|greeting never received|socket close/i.test(err.message || '')
+      if (!isConnErr) throw err
+      console.warn(`[SMTP] Port ${candidatePort} failed (${err.code || err.message}); trying next port...`)
+    }
+  }
+  throw lastErr
+}
 
 // --- Mobile OTP (MSG91 Integration) ---
 exports.sendMobileOtp = async (req, res) => {
@@ -146,8 +177,9 @@ exports.sendEmailOtp = async (req, res) => {
       }
     }
 
-    if (process.env.SMTP_USER && process.env.SMTP_PASS) {
-      await transporter.sendMail({
+    const smtpCreds = getSmtpCredentials();
+    if (smtpCreds.user && smtpCreds.pass) {
+      await sendViaSmtpWithFallback({
         from: `"MoneySpot" <${senderEmail}>`,
         to: email,
         subject: 'Your MoneySpot Verification OTP',

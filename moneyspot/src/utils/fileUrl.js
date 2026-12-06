@@ -151,15 +151,19 @@ export function handleImageFallback(e, rawUrl, onAllFailed) {
   if (onAllFailed) onAllFailed(img)
 }
 
+const AVATAR_URL_PATH_RE = /^\/(api\/)?(files|upload\/files|customers)\//i
+
 export function resolveAvatarUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return ''
   const value = rawUrl.trim()
   if (!value) return ''
   if (value.startsWith('data:') || value.startsWith('blob:')) return value
-  if (value.startsWith('http://') || value.startsWith('https://') || value.startsWith('/')) {
+  // Note: raw JPEG base64 strings start with "/9j/", so only treat known route prefixes or http(s) URLs as URLs
+  if (/^https?:\/\//i.test(value) || value.startsWith('//') || AVATAR_URL_PATH_RE.test(value) || value.startsWith('moneyspot/')) {
     return resolveFileUrl(value)
   }
-  return `data:image/jpeg;base64,${value}`
+  const mime = value.startsWith('iVBOR') ? 'image/png' : value.startsWith('UklGR') ? 'image/webp' : 'image/jpeg'
+  return `data:${mime};base64,${value}`
 }
 
 export function getDownloadUrl(rawUrl) {

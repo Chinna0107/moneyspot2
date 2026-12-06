@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { getCustomerTier } from '../../utils/tierUtils';
 import { getActivityStatus, getBehaviorTags } from '../../utils/customerBehaviorUtils';
 import { resolveAvatarUrl } from '../../utils/fileUrl';
@@ -12,6 +12,12 @@ const fmtVal = n => {
 }
 
 export default function CustomerHeader({ customer, txns = [], dark = false, style = {} }) {
+  const [avatarErr, setAvatarErr] = useState(false);
+
+  useEffect(() => {
+    setAvatarErr(false);
+  }, [customer?.id, customer?.profile_image_url]);
+
   if (!customer) return null;
 
   let totalAmount = customer.total_amount || 0;
@@ -44,12 +50,12 @@ export default function CustomerHeader({ customer, txns = [], dark = false, styl
   const subTextColor = dark ? 'rgba(255,255,255,0.7)' : '#475569';
   const dividerColor = dark ? 'rgba(255,255,255,0.2)' : '#cbd5e1';
 
-  const profilePic = resolveAvatarUrl(customer.profile_image_url);
+  const profilePic = !avatarErr ? resolveAvatarUrl(customer.profile_image_url) : '';
 
   return (
     <div style={{ display: 'flex', alignItems: 'flex-start', gap: '16px', ...style }}>
       {profilePic ? (
-        <img src={profilePic} alt={customer.name} style={{ width: 64, height: 64, borderRadius: '50%', objectFit: 'cover', border: `2px solid ${dividerColor}` }} />
+        <img src={profilePic} alt="" onError={() => setAvatarErr(true)} style={{ width: 64, height: 64, borderRadius: '50%', objectFit: 'cover', border: `2px solid ${dividerColor}` }} />
       ) : (
         <div style={{ width: 64, height: 64, borderRadius: '50%', background: dark ? 'rgba(255,255,255,0.1)' : '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 24, border: `2px solid ${dividerColor}`, color: subTextColor }}>
           👤

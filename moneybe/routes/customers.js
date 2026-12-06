@@ -951,16 +951,22 @@ router.get('/:id/avatar', async (req, res) => {
     const raw = r.rows[0]?.profile_image_url
     if (!raw) return res.status(404).end()
 
-    if (/^(https?:)?\//i.test(raw)) {
-      return res.redirect(302, raw)
+    const trimmed = raw.trim()
+    // Note: raw JPEG base64 starts with "/9j/", so only redirect explicit URLs or file routes
+    if (/^https?:\/\//i.test(trimmed) || /^\/(api\/)?(files|upload\/files)\//i.test(trimmed)) {
+      return res.redirect(302, trimmed)
     }
 
     let mime = 'image/jpeg'
-    let b64 = raw.trim()
+    let b64 = trimmed
     const match = /^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s.exec(b64)
     if (match) {
       mime = match[1]
       b64 = match[2]
+    } else if (b64.startsWith('iVBOR')) {
+      mime = 'image/png'
+    } else if (b64.startsWith('UklGR')) {
+      mime = 'image/webp'
     }
     const buf = Buffer.from(b64, 'base64')
     res.set('Content-Type', mime)

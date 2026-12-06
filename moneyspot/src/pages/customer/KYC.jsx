@@ -82,7 +82,8 @@ export default function CustomerKYC() {
                   {profile?.profile_image_url ? (
                     <img 
                       src={resolveAvatarUrl(profile.profile_image_url)} 
-                      alt="Profile" 
+                      alt="" 
+                      onError={e => { e.currentTarget.style.display = 'none' }}
                       style={{ width: 42, height: 42, borderRadius: '50%', objectFit: 'cover', border: '2px solid #e2e8f0' }} 
                     />
                   ) : (

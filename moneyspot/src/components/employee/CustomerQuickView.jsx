@@ -27,6 +27,11 @@ export default function CustomerQuickView({ customer, txns, onReverified }) {
 
   const [localDob, setLocalDob] = useState(customer?.dob || '')
   const [localCareOf, setLocalCareOf] = useState(customer?.care_of || customer?.father_name || '')
+  const [avatarErr, setAvatarErr] = useState(false)
+
+  useEffect(() => {
+    setAvatarErr(false)
+  }, [customer?.id, customer?.profile_image_url])
 
   if (!customer) return null;
 
@@ -77,11 +82,12 @@ export default function CustomerQuickView({ customer, txns, onReverified }) {
       {/* ── HEADER ── */}
       <div className="cqv-header">
         <div className="cqv-header-left">
-          <div className="cqv-avatar" style={{ padding: customer.profile_image_url ? 0 : undefined, overflow: 'hidden' }}>
-            {customer.profile_image_url ? (
+          <div className="cqv-avatar" style={{ padding: customer.profile_image_url && !avatarErr ? 0 : undefined, overflow: 'hidden' }}>
+            {customer.profile_image_url && !avatarErr ? (
               <img 
                 src={resolveAvatarUrl(customer.profile_image_url)} 
-                alt="Profile" 
+                alt="" 
+                onError={() => setAvatarErr(true)}
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }} 
               />
             ) : (

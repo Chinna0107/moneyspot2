@@ -1482,3 +1482,50 @@
   line-height: 1.65;
   margin: 0;
 }
+
+
+/* Enterprise Fintech Visual Enhancements */
+.home-page, .home {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  overflow-x: hidden;
+}
+
+.home-page h1, .home-page h2, .home-page h3,
+.home h1, .home h2, .home h3 {
+  font-family: 'Sora', -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: -0.02em;
+}
+
+.home-page .stat-num, .home .stat-num,
+.home-page .stat-value, .home .stat-value {
+  font-family: 'Space Grotesk', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.home-page .service-card, .home .service-card,
+.home-page .why-card, .home .why-card,
+.home-page .review-card, .home .review-card {
+  transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+}
+
+.home-page .service-card:hover, .home .service-card:hover,
+.home-page .why-card:hover, .home .why-card:hover,
+.home-page .review-card:hover, .home .review-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
+}
+
+.home-page .service-card img, .home .service-card img {
+  transition: transform 0.35s ease;
+}
+
+.home-page .service-card:hover img, .home .service-card:hover img {
+  transform: scale(1.04);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-page *, .home * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

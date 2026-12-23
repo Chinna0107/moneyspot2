@@ -1,0 +1,300 @@
+.emi-page {
+  padding-top: clamp(96px, 10vw, 120px);
+  padding-bottom: clamp(80px, 9vw, 110px);
+  min-height: 100vh;
+  background-color: #080C18;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+    radial-gradient(circle at 15% 15%, rgba(124, 58, 237, 0.2), transparent 45%),
+    radial-gradient(circle at 85% 25%, rgba(212, 175, 55, 0.14), transparent 42%);
+  background-size: 44px 44px, 44px 44px, 100% 100%, 100% 100%;
+  color: #F8FAFC;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  overflow-x: hidden;
+}
+
+.emi-page .emi-container {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 clamp(20px, 4vw, 40px);
+  box-sizing: border-box;
+}
+
+.emi-page .emi-hero {
+  text-align: center;
+  max-width: 740px;
+  margin: 0 auto 32px;
+}
+
+.emi-page .emi-breadcrumb {
+  font-size: 13px;
+  color: #94A3B8;
+  margin-bottom: 12px;
+}
+
+.emi-page .emi-breadcrumb a {
+  color: #D4AF37;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.emi-page .emi-hero-title {
+  font-family: 'Sora', sans-serif;
+  font-size: clamp(2.1rem, 4.2vw, 3.4rem);
+  font-weight: 800;
+  line-height: 1.12;
+  margin: 0 0 12px;
+  color: #F8FAFC;
+}
+
+.emi-page .emi-hero-gold {
+  background: linear-gradient(135deg, #D4AF37 0%, #FDE047 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.emi-page .emi-hero-sub {
+  font-size: clamp(0.95rem, 1.3vw, 1.1rem);
+  color: #94A3B8;
+  line-height: 1.6;
+  margin: 0;
+}
+
+.emi-page .emi-tabs {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 28px;
+}
+
+.emi-page .emi-tab {
+  appearance: none;
+  padding: 11px 22px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(22, 13, 46, 0.85);
+  color: #CBD5E1;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.emi-page .emi-tab:hover {
+  border-color: rgba(212, 175, 55, 0.45);
+  color: #F8FAFC;
+}
+
+.emi-page .emi-tab.active {
+  background: linear-gradient(135deg, #D4AF37 0%, #B8860B 100%);
+  color: #080C18;
+  border-color: #D4AF37;
+  font-weight: 700;
+  box-shadow: 0 8px 22px rgba(212, 175, 55, 0.28);
+}
+
+.emi-page .emi-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 24px;
+  align-items: start;
+}
+
+@media (min-width: 900px) {
+  .emi-page .emi-grid {
+    grid-template-columns: 1.05fr 0.95fr;
+  }
+}
+
+.emi-page .emi-input-card,
+.emi-page .emi-result-card,
+.emi-page .emi-schedule-card {
+  background: linear-gradient(145deg, rgba(18, 24, 39, 0.94) 0%, rgba(22, 13, 46, 0.92) 100%);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(212, 175, 55, 0.28);
+  border-radius: 24px;
+  padding: clamp(20px, 3vw, 32px);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+  box-sizing: border-box;
+}
+
+.emi-page .emi-input-card {
+  display: grid;
+  gap: 22px;
+}
+
+.emi-page .emi-result-card {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.emi-page .emi-num-input {
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #080C18;
+  color: #D4AF37;
+  font-family: 'Space Grotesk', monospace;
+  font-weight: 700;
+  font-size: 15px;
+  text-align: right;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.emi-page .emi-num-input:focus {
+  outline: none;
+  border-color: #D4AF37;
+  box-shadow: 0 0 0 3px rgba(212, 175, 55, 0.22);
+}
+
+.emi-page .emi-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    #D4AF37 0%,
+    #D4AF37 var(--progress, 50%),
+    rgba(255, 255, 255, 0.14) var(--progress, 50%),
+    rgba(255, 255, 255, 0.14) 100%
+  );
+  outline: none;
+  cursor: pointer;
+}
+
+.emi-page .emi-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #D4AF37, #FDE047);
+  border: 2px solid #080C18;
+  box-shadow: 0 0 14px rgba(212, 175, 55, 0.6);
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+.emi-page .emi-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+.emi-page .emi-hero-emi {
+  font-family: 'Space Grotesk', monospace;
+  font-size: clamp(2.2rem, 4vw, 3.2rem);
+  font-weight: 800;
+  color: #D4AF37;
+  margin-top: 6px;
+}
+
+.emi-page .emi-btn-gold {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-radius: 12px;
+  border: none;
+  background: linear-gradient(135deg, #D4AF37 0%, #B8860B 100%);
+  color: #080C18;
+  font-weight: 700;
+  font-size: 14px;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.emi-page .emi-btn-gold:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(212, 175, 55, 0.35);
+}
+
+.emi-page .emi-btn-wa {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-radius: 12px;
+  border: none;
+  background: linear-gradient(135deg, #10B981 0%, #059669 100%);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.emi-page .emi-btn-wa:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(16, 185, 129, 0.35);
+}
+
+.emi-page .emi-btn-glass {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 15px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.05);
+  color: #E2E8F0;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.emi-page .emi-btn-glass:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(212, 175, 55, 0.45);
+}
+
+.emi-page .emi-btn-glass:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.emi-page .emi-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.emi-page .emi-table thead tr {
+  background: #160D2E;
+}
+
+.emi-page .emi-table th {
+  padding: 12px 14px;
+  text-align: left;
+  color: #D4AF37;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.emi-page .emi-table td {
+  padding: 11px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.emi-page .emi-table tbody tr:nth-child(even) {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .emi-page * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

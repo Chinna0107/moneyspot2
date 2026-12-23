@@ -29,6 +29,6 @@ export function getCurrentToken() {
     const token = getTokenByRole(currentRole)
     if (token) return token
   }
-  return getTokenByRole('superadmin') || getTokenByRole('admin') || getTokenByRole('employee') || localStorage.getItem('ms_token')
+  return getTokenByRole('superadmin') || getTokenByRole('admin') || getTokenByRole('accountant') || getTokenByRole('employee') || localStorage.getItem('ms_token')
 }
 

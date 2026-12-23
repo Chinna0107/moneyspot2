@@ -8,7 +8,7 @@ import './Header.css'
 
 const trustItems = [
   '120+ Bank & NBFC Partners',
-  '10,000+ Happy Customers',
+  '15,000+ Happy Customers',
   'Authorised Fintech Service Provider',
   'Instant Cash Transfers 24/7',
   '100% Secure & Trusted',
@@ -18,6 +18,7 @@ const trustItems = [
 const navLinks = [
   { to: '/',           label: 'Home',      icon: '🏠' },
   { to: '/what-we-do', label: 'What We Do', icon: '💼' },
+  { to: '/emi-calculator', label: 'EMI Calculator', icon: '🧮' },
   { to: '/about',      label: 'About Us',   icon: '👥' },
   { to: '/gallery',    label: 'Gallery',    icon: '🖼️' },
   { to: '/careers',    label: 'Careers',    icon: '📋' },
@@ -80,6 +81,7 @@ export default function Header({ menuOpen, setMenuOpen }) {
                 <div className="login-menu">
                   <button onClick={() => { navigate('/login/customer');   setLoginOpen(false) }}><FaUser size={13} /> Customer Login</button>
                   <button onClick={() => { navigate('/login/employee');   setLoginOpen(false) }}><FaBuilding size={13} /> Employee / Admin</button>
+                  <button onClick={() => { navigate('/login/accountant'); setLoginOpen(false) }}><FaBuilding size={13} /> Accountant</button>
                   <button onClick={() => { navigate('/login/superadmin'); setLoginOpen(false) }}><FaKey size={13} /> Super Admin</button>
                 </div>
               )}

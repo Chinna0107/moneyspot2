@@ -20,6 +20,7 @@ const otpRoutes = require('./routes/otpRoutes')
 const galleryRoutes = require('./routes/gallery')
 const careersRoutes = require('./routes/careers')
 const branchTransfersRoutes = require('./routes/branchTransfers')
+const accountantRoutes = require('./routes/accountant')
 
 const app = express()
 const PORT = process.env.PORT || 3000
@@ -144,6 +145,7 @@ app.use('/api/otp', otpRoutes)
 app.use('/targets', targetsRouter);
 app.use('/assignments', require('./routes/assignments'))
 app.use('/collections', require('./routes/collections'))
+app.use('/accountant', accountantRoutes)
 
 // Debug: Simple route confirmation
 console.log('✅ All routes registered, including /customers/export/excel and /customers/export/pdf')

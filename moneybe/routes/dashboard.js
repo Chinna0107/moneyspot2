@@ -300,7 +300,7 @@ router.get('/admin', authMiddleware, requireRole('is_admin'), async (req, res) =
 })
 
 // ── EMPLOYEE dashboard ────────────────────────────────────────
-router.get('/employee', authMiddleware, requireRole('is_employee'), async (req, res) => {
+router.get('/employee', authMiddleware, requireRole('is_employee', 'is_accountant'), async (req, res) => {
   try {
     const key  = `dashboard:employee:${req.user.id}`
     const data = await cached(key, CACHE_TTL, async () => {

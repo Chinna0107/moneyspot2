@@ -31,6 +31,8 @@ const NAV = [
       { to: '/superadmin/finance',      icon: <MdAccountBalance />,label: 'Financial Control' },
       { to: '/superadmin/verifications',icon: <MdFactCheck />,    label: 'Verifications' },
       { to: '/superadmin/employees',    icon: <MdPeople />,       label: 'Employee Management' },
+      { to: '/superadmin/accountants',  icon: <MdPeople />,       label: 'Accountant Management' },
+      { to: '/superadmin/accountant-reports', icon: <MdPeople />, label: 'Accountant Reports' },
       { to: '/superadmin/attendance',   icon: <MdFactCheck />,    label: 'Attendance' },
       { to: '/superadmin/leads',        icon: <MdAssessment />,   label: 'Lead Management' },
       { to: '/superadmin/pending-payments', icon: <MdMoneyOff />, label: 'Pending Payments' },

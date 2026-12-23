@@ -62,6 +62,7 @@ const NAV = [
   { group: 'Reports',
     items: [
       { to: '/admin/reports',      icon: <MdAssessment />,   label: 'Reports' },
+      { to: '/admin/accountant-reports', icon: <MdAssessment />, label: 'Accountant Reports' },
       { to: '/admin/security',     icon: <MdSecurity />,     label: 'Security' },
       { to: '/admin/config',       icon: <MdSettings />,     label: 'Configuration' },
       { to: '/admin/profile',      icon: <MdPerson />,       label: 'My Profile' },

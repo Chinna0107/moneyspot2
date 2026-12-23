@@ -14,7 +14,7 @@ function getToken(role) {
 
 export function ProtectedRoute({ children, requiredRole }) {
   if (!verifyToken(requiredRole)) {
-    const loginPath = requiredRole === 'superadmin' ? '/login/superadmin' : '/login/employee'
+    const loginPath = requiredRole === 'superadmin' ? '/login/superadmin' : requiredRole === 'accountant' ? '/login/accountant' : '/login/employee'
     return <Navigate to={loginPath} replace />
   }
   return children
@@ -33,6 +33,12 @@ export function AdminRoute({ children }) {
 export function EmployeeRoute({ children }) {
   const ok = verifyToken('employee') || verifyToken('admin') || verifyToken('superadmin')
   if (!ok) return <Navigate to="/login/employee" replace />
+  return children
+}
+
+export function AccountantRoute({ children }) {
+  const ok = verifyToken('accountant') || verifyToken('superadmin')
+  if (!ok) return <Navigate to="/login/accountant" replace />
   return children
 }
 

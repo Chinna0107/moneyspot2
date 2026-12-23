@@ -100,6 +100,90 @@ router.post('/employee/verify-otp', async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
+// ── ACCOUNTANT login (Step 1: email + password) ───
+router.post('/accountant/login', async (req, res) => {
+  const { email, password } = req.body
+  if (!email || !password) return res.status(400).json({ error: 'Email and password required' })
+  try {
+    const result = await pool.query(
+      `SELECT * FROM users WHERE email=$1 AND is_accountant=TRUE AND is_active=TRUE`, [email]
+    )
+    if (!result.rows.length) return res.status(401).json({ error: 'Invalid credentials' })
+    const user = result.rows[0]
+
+    if (!user.password_hash) return res.status(401).json({ error: 'Password not set for this user' })
+    const validPass = await bcrypt.compare(password, user.password_hash)
+    if (!validPass) return res.status(401).json({ error: 'Invalid credentials' })
+
+    res.json({ step: 2, message: 'Credentials verified' })
+  } catch (err) { console.error('accountant/login error:', err.message); res.status(500).json({ error: err.message }) }
+})
+
+// ── ACCOUNTANT verify-mpin (Step 2: mpin -> sends OTP) ──
+router.post('/accountant/verify-mpin', async (req, res) => {
+  const { email, mpin } = req.body
+  if (!email || !mpin) return res.status(400).json({ error: 'Email and MPIN required' })
+  try {
+    const result = await pool.query(
+      `SELECT * FROM users WHERE email=$1 AND is_accountant=TRUE AND is_active=TRUE`, [email]
+    )
+    if (!result.rows.length) return res.status(401).json({ error: 'Accountant not found' })
+    const user = result.rows[0]
+
+    const valid = await bcrypt.compare(mpin, user.mpin_hash)
+    if (!valid) return res.status(401).json({ error: 'Invalid MPIN' })
+
+    const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString()
+    await redis.setex(`accountant_login_otp:${user.id}`, 600, generatedOtp)
+
+    const authKey = process.env.MSG91_AUTH_KEY;
+    const loginTemplateId = process.env.MSG91_TEMPLATE_EMPLOYEE_LOGIN;
+
+    if (authKey && loginTemplateId && user.mobile) {
+      const formattedPhone = user.mobile.startsWith('91') && user.mobile.length === 12 ? user.mobile : (user.mobile.length === 10 ? `91${user.mobile}` : user.mobile);
+      console.log(`[MSG91] Sending Accountant Login OTP ${generatedOtp} to ${formattedPhone}`);
+      try {
+        await axios.post('https://control.msg91.com/api/v5/flow/', {
+          template_id: loginTemplateId,
+          short_url: "0",
+          recipients: [{ mobiles: formattedPhone, num: generatedOtp }]
+        }, { headers: { 'authkey': authKey, 'Content-Type': 'application/json' } });
+      } catch (smsErr) {
+        console.error('Failed to send Accountant Login OTP SMS:', smsErr.response?.data || smsErr.message);
+      }
+    } else {
+      console.log(`[STUB] Accountant Login OTP for ${user.email} is ${generatedOtp}`);
+    }
+
+    res.json({ step: 3, message: 'OTP sent successfully' })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// ── ACCOUNTANT verify-otp (Step 3) ──
+router.post('/accountant/verify-otp', async (req, res) => {
+  const { email, otp } = req.body
+  if (!email || !otp) return res.status(400).json({ error: 'Email and OTP required' })
+  try {
+    const result = await pool.query(
+      `SELECT * FROM users WHERE email=$1 AND is_accountant=TRUE AND is_active=TRUE`, [email]
+    )
+    if (!result.rows.length) return res.status(401).json({ error: 'Accountant not found' })
+    const user = result.rows[0]
+
+    const storedOtp = await redis.get(`accountant_login_otp:${user.id}`)
+    if (!storedOtp || String(otp).trim() !== String(storedOtp).trim()) {
+      return res.status(401).json({ error: 'Invalid or expired OTP' })
+    }
+    await redis.del(`accountant_login_otp:${user.id}`)
+
+    const { id, name, email: userEmail, is_admin, is_superadmin, branch, assigned_branches, permissions } = user
+    const branches = Array.isArray(assigned_branches) ? assigned_branches : (branch ? branch.split(',').map(b => b.trim()).filter(Boolean) : [])
+    const token = signToken({ id, name, email: userEmail, is_accountant: true, is_employee: false, is_admin, is_superadmin, branch, assigned_branches: branches, permissions })
+    try { await redis.setex(`session:${id}`, 28800, JSON.stringify({ id, name, email: userEmail, is_accountant: true, is_admin, is_superadmin, branch, assigned_branches: branches, permissions })) } catch (_) {}
+    res.json({ message: 'Login successful', token, user: { id, name, email: userEmail, is_accountant: true, is_admin, is_superadmin, branch, assigned_branches: branches, permissions } })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
 // ── SUPERADMIN login (Step 1) ───────────────────────────
 router.post('/superadmin/login', async (req, res) => {
   const { email, password } = req.body
@@ -211,7 +295,7 @@ router.get('/me', async (req, res) => {
     const jwt    = require('jsonwebtoken')
     const SECRET = process.env.JWT_SECRET || 'moneyspot_secret'
     const decoded = jwt.verify(token, SECRET)
-    const r = await pool.query('SELECT id, name, email, mobile, pan, aadhar, branch, photo_url, role, is_employee, is_admin, is_superadmin, coins, permissions, created_at FROM users WHERE id=$1', [decoded.id])
+    const r = await pool.query('SELECT id, name, email, mobile, pan, aadhar, branch, assigned_branches, photo_url, role, is_employee, is_accountant, is_admin, is_superadmin, coins, permissions, created_at FROM users WHERE id=$1', [decoded.id])
     if (!r.rows.length) return res.status(404).json({ error: 'User not found' })
     res.json(r.rows[0])
   } catch { res.status(401).json({ error: 'Invalid token' }) }

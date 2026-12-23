@@ -163,7 +163,7 @@ export default function WhatWeDo() {
             From instant cash to loans — we've got you covered.
           </p>
           <div className="wwd-hero-stats">
-            {[['10K+','Customers'],['₹50Cr+','Processed'],['99%','Success Rate'],['24/7','Support']].map(([v,l]) => (
+            {[['15K+','Customers'],['₹150Cr+','Processed'],['99%','Success Rate'],['24/7','Support']].map(([v,l]) => (
               <div className="wwd-stat" key={l}>
                 <span className="wwd-stat-val">{v}</span>
                 <span className="wwd-stat-lbl">{l}</span>
@@ -251,7 +251,7 @@ export default function WhatWeDo() {
       <section className="wwd-cta">
         <div className="wwd-cta-glow" />
         <h2>Ready to Get Started?</h2>
-        <p>Join 10,000+ satisfied customers. Fast, secure, and always available.</p>
+        <p>Join 15,000+ satisfied customers. Fast, secure, and always available.</p>
         <div className="wwd-cta-btns">
           <Link to="/contact" className="btn-wwd-primary">Contact Us Now</Link>
           <Link to="/" className="btn-wwd-outline">Back to Home</Link>

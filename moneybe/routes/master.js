@@ -871,7 +871,7 @@ router.patch('/transactions/:id', authMiddleware, requireRole('is_employee'), as
 })
 
 // ── GET my coins history ─────────────────────────────────────
-router.get('/coins/history', authMiddleware, requireRole('is_employee'), async (req, res) => {
+router.get('/coins/history', authMiddleware, requireRole('is_employee', 'is_accountant'), async (req, res) => {
   try {
     const balR = await pool.query('SELECT coins FROM users WHERE id=$1', [req.user.id])
     const balance = parseInt(balR.rows[0]?.coins || 0)
@@ -891,7 +891,7 @@ router.get('/coins/history', authMiddleware, requireRole('is_employee'), async (
 // 10 coins = ₹1  (1 coin = ₹0.10 / 10 paise)
 const COINS_PER_RUPEE = 10
 
-router.post('/coins/redeem', authMiddleware, requireRole('is_employee'), async (req, res) => {
+router.post('/coins/redeem', authMiddleware, requireRole('is_employee', 'is_accountant'), async (req, res) => {
   const { coins } = req.body
   const amount = parseInt(coins)
   if (!amount || amount <= 0)   return res.status(400).json({ error: 'Enter valid coins to redeem' })

@@ -8,6 +8,7 @@ import WhatWeDo from './pages/WhatWeDo'
 import About from './pages/About'
 import Contact from './pages/Contact'
 import ProductDetails from './pages/ProductDetails'
+import EmiCalculatorPage from './pages/EmiCalculatorPage'
 import LoginCustomer from './pages/LoginCustomer'
 import RegisterCustomer from './pages/RegisterCustomer'
 import LoginEmployee from './pages/LoginEmployee'
@@ -17,7 +18,19 @@ import FAQ from './pages/FAQ'
 import TermsConditions from './pages/TermsConditions'
 import Privacy from './pages/Privacy'
 import FloatingContact from './components/FloatingContact'
-import { SuperAdminRoute, AdminRoute, EmployeeRoute, CustomerRoute } from './components/ProtectedRoute'
+import { SuperAdminRoute, AdminRoute, EmployeeRoute, CustomerRoute, AccountantRoute } from './components/ProtectedRoute'
+import LoginAccountant from './pages/LoginAccountant'
+import AccountantDashboard from './pages/accountant/AccountantDashboard'
+import AccountantTransactions from './pages/accountant/AccountantTransactions'
+import AccountantBalances from './pages/accountant/AccountantBalances'
+import AccountantReports from './pages/accountant/AccountantReports'
+import AccountantPlatforms from './pages/accountant/AccountantPlatforms'
+import AccountantCoins from './pages/accountant/AccountantCoins'
+import AccountantProfile from './pages/accountant/AccountantProfile'
+import AccountantSidebar from './components/accountant/AccountantSidebar'
+import AccountantsData from './pages/superadmin/AccountantsData'
+import AccountantVerificationReports from './pages/shared/AccountantVerificationReports'
+import SuperAdminSidebar from './components/superadmin/Sidebar'
 
 // SuperAdmin Pages
 import SuperAdminDashboard from './pages/superadmin/Dashboard'
@@ -163,6 +176,7 @@ export default function App() {
         <Route path="/gallery" element={<Layout><Gallery /></Layout>} />
         <Route path="/careers" element={<Layout><Careers /></Layout>} />
         <Route path="/product/:slug" element={<Layout><ProductDetails /></Layout>} />
+        <Route path="/emi-calculator" element={<Layout><EmiCalculatorPage /></Layout>} />
 
         {/* Login routes */}
         <Route path="/login/employee" element={<LoginEmployee />} />
@@ -174,6 +188,8 @@ export default function App() {
         <Route path="/superadmin/dashboard"  element={<SuperAdminRoute><SuperAdminDashboard /></SuperAdminRoute>} />
         <Route path="/superadmin/admins"     element={<SuperAdminRoute><AdminsData /></SuperAdminRoute>} />
         <Route path="/superadmin/employees"  element={<SuperAdminRoute><EmployeesData /></SuperAdminRoute>} />
+        <Route path="/superadmin/accountants" element={<SuperAdminRoute><AccountantsData /></SuperAdminRoute>} />
+        <Route path="/superadmin/accountant-reports" element={<SuperAdminRoute><AccountantVerificationReports Sidebar={SuperAdminSidebar} /></SuperAdminRoute>} />
         <Route path="/superadmin/attendance" element={<SuperAdminRoute><AttendanceData /></SuperAdminRoute>} />
         <Route path="/superadmin/leads"       element={<SuperAdminRoute><SuperAdminLeads /></SuperAdminRoute>} />
         <Route path="/superadmin/services"   element={<SuperAdminRoute><ServicesData /></SuperAdminRoute>} />
@@ -269,6 +285,19 @@ export default function App() {
           }
         />
         <Route path="/admin/profile"          element={<AdminRoute><Profile Sidebar={AdminSidebar} isAdmin={true} /></AdminRoute>} />
+        <Route path="/admin/accountant-reports" element={<AdminRoute><AccountantVerificationReports Sidebar={AdminSidebar} /></AdminRoute>} />
+
+        {/* Accountant routes */}
+        <Route path="/login/accountant" element={<LoginAccountant />} />
+        <Route path="/accountant/dashboard" element={<AccountantRoute><AccountantDashboard /></AccountantRoute>} />
+        <Route path="/accountant/pending" element={<AccountantRoute><AccountantTransactions status="pending" title="Pending Verifications" /></AccountantRoute>} />
+        <Route path="/accountant/verified" element={<AccountantRoute><AccountantTransactions status="verified" title="Verified Transactions" /></AccountantRoute>} />
+        <Route path="/accountant/missed" element={<AccountantRoute><AccountantTransactions status="missed" title="Missed Transactions" /></AccountantRoute>} />
+        <Route path="/accountant/balances" element={<AccountantRoute><AccountantBalances /></AccountantRoute>} />
+        <Route path="/accountant/reports" element={<AccountantRoute><AccountantReports /></AccountantRoute>} />
+        <Route path="/accountant/platforms" element={<AccountantRoute><AccountantPlatforms /></AccountantRoute>} />
+        <Route path="/accountant/coins" element={<AccountantRoute><AccountantCoins /></AccountantRoute>} />
+        <Route path="/accountant/profile" element={<AccountantRoute><AccountantProfile /></AccountantRoute>} />
         
 
         {/* Customer routes */}

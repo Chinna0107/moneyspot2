@@ -22,15 +22,15 @@ const products = [
     desc: 'Unlock the power of your credit card. Get instant cash transferred directly to your bank account within minutes using your existing credit limit.',
     features: [
       { icon: FaExchangeAlt, label: 'Instant Bank Transfer' },
-      { icon: FaBolt,        label: 'Cash in Minutes' },
-      { icon: FaCreditCard,  label: 'All Cards Accepted' },
-      { icon: FaMobileAlt,   label: 'POS Machine Available' },
+      { icon: FaBolt, label: 'Cash in Minutes' },
+      { icon: FaCreditCard, label: 'All Cards Accepted' },
+      { icon: FaMobileAlt, label: 'POS Machine Available' },
     ],
     categories: [
-      { icon: FaPlane,        label: 'Travel' },
+      { icon: FaPlane, label: 'Travel' },
       { icon: FaShoppingCart, label: 'Grocery' },
-      { icon: FaCouch,        label: 'Furniture' },
-      { icon: FaShieldAlt,    label: 'Insurance' },
+      { icon: FaCouch, label: 'Furniture' },
+      { icon: FaShieldAlt, label: 'Insurance' },
     ],
     img: 'https://res.cloudinary.com/dgyykbmt6/image/upload/q_auto/f_auto/v1775986809/Layer_14_hfozvc.png',
     accent: 'var(--ms-purple)',
@@ -41,10 +41,10 @@ const products = [
     tagline: "Don't miss your due date!",
     desc: 'Pay any credit card bill instantly — any amount, any bank, zero hassle. Avoid late fees and protect your CIBIL score with on-time payments.',
     features: [
-      { icon: FaBolt,          label: 'Instant Bill Clearance' },
+      { icon: FaBolt, label: 'Instant Bill Clearance' },
       { icon: FaMoneyBillWave, label: 'Any Amount – No Limits' },
-      { icon: FaShieldAlt,     label: 'Avoid Late Fees & Interest' },
-      { icon: FaStar,          label: 'Cashback / Reward Points' },
+      { icon: FaShieldAlt, label: 'Avoid Late Fees & Interest' },
+      { icon: FaStar, label: 'Cashback / Reward Points' },
     ],
     badge: '100% Secure | Trusted | Transparent',
     img: 'https://res.cloudinary.com/dgyykbmt6/image/upload/q_auto/f_auto/v1775986810/Layer_18_kwkkgx.png',
@@ -56,10 +56,10 @@ const products = [
     tagline: 'Quick disbursal with minimal docs',
     desc: 'Get personal loans with fast approval and minimal documentation. Competitive interest rates tailored to your profile.',
     features: [
-      { icon: FaBolt,        label: 'Fast Approval' },
+      { icon: FaBolt, label: 'Fast Approval' },
       { icon: FaCheckCircle, label: 'Minimal Documentation' },
-      { icon: FaChartLine,   label: 'Competitive Rates' },
-      { icon: FaClock,       label: 'Flexible Tenure' },
+      { icon: FaChartLine, label: 'Competitive Rates' },
+      { icon: FaClock, label: 'Flexible Tenure' },
     ],
     img: 'https://res.cloudinary.com/dgyykbmt6/image/upload/q_auto/f_auto/v1775986809/Layer_20_dpj7hw.png',
     accent: '#7c3aed',
@@ -71,9 +71,9 @@ const products = [
     desc: 'Tailored business loan solutions to help you scale, expand, and achieve your entrepreneurial goals with ease.',
     features: [
       { icon: FaMoneyBillWave, label: 'Loan up to ₹70 Lakhs' },
-      { icon: FaBolt,          label: 'Fast Approval & Disbursal' },
-      { icon: FaCheckCircle,   label: 'High Approval Chances' },
-      { icon: FaUniversity,    label: '120+ Bank & NBFC Tie-ups' },
+      { icon: FaBolt, label: 'Fast Approval & Disbursal' },
+      { icon: FaCheckCircle, label: 'High Approval Chances' },
+      { icon: FaUniversity, label: '120+ Bank & NBFC Tie-ups' },
     ],
     img: 'https://res.cloudinary.com/dgyykbmt6/image/upload/q_auto/f_auto/v1775986810/Layer_21_rfhylr.png',
     accent: '#d97706',
@@ -84,10 +84,10 @@ const products = [
     tagline: 'Protect what matters most',
     desc: 'Life, health, and vehicle insurance from top providers at the best rates. Comprehensive coverage for you and your family.',
     features: [
-      { icon: FaShieldAlt,   label: 'Life Insurance' },
+      { icon: FaShieldAlt, label: 'Life Insurance' },
       { icon: FaCheckCircle, label: 'Health Insurance' },
-      { icon: FaClock,       label: 'Vehicle Insurance' },
-      { icon: FaStar,        label: 'Best Rates' },
+      { icon: FaClock, label: 'Vehicle Insurance' },
+      { icon: FaStar, label: 'Best Rates' },
     ],
     img: 'https://res.cloudinary.com/dgyykbmt6/image/upload/q_auto/f_auto/v1775986811/Layer_23_ebzlts.png',
     accent: '#10b981',
@@ -98,10 +98,10 @@ const products = [
     tagline: 'Know & improve your credit score',
     desc: 'Know your credit score and get expert guidance to improve it for better loan eligibility and financial health.',
     features: [
-      { icon: FaBolt,        label: 'Instant Score Check' },
-      { icon: FaChartLine,   label: 'Expert Guidance' },
+      { icon: FaBolt, label: 'Instant Score Check' },
+      { icon: FaChartLine, label: 'Expert Guidance' },
       { icon: FaCheckCircle, label: 'Score Improvement' },
-      { icon: FaClock,       label: 'Free Consultation' },
+      { icon: FaClock, label: 'Free Consultation' },
     ],
     img: 'https://res.cloudinary.com/dgyykbmt6/image/upload/q_auto/f_auto/v1775986813/Layer_26_nxw11o.png',
     accent: '#f43f5e',
@@ -109,42 +109,42 @@ const products = [
 ]
 
 const stats = [
-  { value: 10000, suffix: '+', label: 'Happy Customers',   Icon: FaUsers },
-  { value: 50,    prefix: '₹', suffix: 'Cr+', label: 'Transactions Done', Icon: FaMoneyBillWave },
-  { value: 99,    suffix: '%', label: 'Success Rate',      Icon: FaCheckCircle },
-  { value: 24,    suffix: '/7', label: 'Support Available', Icon: FaClock },
+  { value: 15000, suffix: '+', label: 'Happy Customers', Icon: FaUsers },
+  { value: 150, prefix: '₹', suffix: 'Cr+', label: 'Transactions Done', Icon: FaMoneyBillWave },
+  { value: 99, suffix: '%', label: 'Success Rate', Icon: FaCheckCircle },
+  { value: 24, suffix: '/7', label: 'Support Available', Icon: FaClock },
 ]
 
 const whyUs = [
-  { Icon: FaHandshake,    title: '120+ Bank & NBFC Partnerships', desc: 'Tied up with 120+ banks and NBFCs to bring you the best financial options.' },
-  { Icon: FaBolt,         title: 'Instant Processing & Quick Disbursal', desc: 'Transactions completed in under 2 minutes. No waiting, no delays.' },
-  { Icon: FaCheckCircle,  title: '100% Transparent Charges',     desc: 'Transparent pricing with zero hidden fees. What you see is what you pay.' },
-  { Icon: FaShieldAlt,    title: 'No Hidden Fees Guarantee',     desc: 'We guarantee no surprise charges — ever. Full clarity before every transaction.' },
-  { Icon: FaLock,         title: 'Secure & Verified Transactions',desc: 'Bank-grade encryption and secure payment gateways protect every transaction.' },
-  { Icon: FaTrophy,       title: 'Expert Financial Assistance',  desc: 'Our trained experts guide you through every step of your financial journey.' },
+  { Icon: FaHandshake, title: '120+ Bank & NBFC Partnerships', desc: 'Tied up with 120+ banks and NBFCs to bring you the best financial options.' },
+  { Icon: FaBolt, title: 'Instant Processing & Quick Disbursal', desc: 'Transactions completed in under 2 minutes. No waiting, no delays.' },
+  { Icon: FaCheckCircle, title: '100% Transparent Charges', desc: 'Transparent pricing with zero hidden fees. What you see is what you pay.' },
+  { Icon: FaShieldAlt, title: 'No Hidden Fees Guarantee', desc: 'We guarantee no surprise charges — ever. Full clarity before every transaction.' },
+  { Icon: FaLock, title: 'Secure & Verified Transactions', desc: 'Bank-grade encryption and secure payment gateways protect every transaction.' },
+  { Icon: FaTrophy, title: 'Expert Financial Assistance', desc: 'Our trained experts guide you through every step of your financial journey.' },
 ]
 
 const moreServices = [
-  { img: 'https://res.cloudinary.com/dgyykbmt6/image/upload/q_auto/f_auto/v1775986811/Layer_22_dxp4lv.png', label: 'Aadhaar Services',    desc: 'Aadhaar-based cash withdrawal',      slug: 'aadhaar-withdrawal' },
-  { img: 'https://res.cloudinary.com/dgyykbmt6/image/upload/q_auto/f_auto/v1775986807/Cash_Deposit_iqi1gr.png', label: 'Cash Deposit',   desc: 'Quick & secure cash deposits',       slug: 'cash-deposit' },
-  { img: 'https://res.cloudinary.com/dgyykbmt6/image/upload/q_auto/f_auto/v1775986811/Layer_25_z5scod.png', label: 'Bank Account Opening', desc: 'Zero-hassle account setup',         slug: 'bank-account' },
-  { img: 'https://res.cloudinary.com/dgyykbmt6/image/upload/q_auto/f_auto/v1775986809/copy_8_khzlf7.png',   label: 'New Credit Cards',    desc: 'Best cards for your profile',       slug: 'new-credit-card' },
+  { img: 'https://res.cloudinary.com/dgyykbmt6/image/upload/q_auto/f_auto/v1775986811/Layer_22_dxp4lv.png', label: 'Aadhaar Services', desc: 'Aadhaar-based cash withdrawal', slug: 'aadhaar-withdrawal' },
+  { img: 'https://res.cloudinary.com/dgyykbmt6/image/upload/q_auto/f_auto/v1775986807/Cash_Deposit_iqi1gr.png', label: 'Cash Deposit', desc: 'Quick & secure cash deposits', slug: 'cash-deposit' },
+  { img: 'https://res.cloudinary.com/dgyykbmt6/image/upload/q_auto/f_auto/v1775986811/Layer_25_z5scod.png', label: 'Bank Account Opening', desc: 'Zero-hassle account setup', slug: 'bank-account' },
+  { img: 'https://res.cloudinary.com/dgyykbmt6/image/upload/q_auto/f_auto/v1775986809/copy_8_khzlf7.png', label: 'New Credit Cards', desc: 'Best cards for your profile', slug: 'new-credit-card' },
 ]
 
 const testimonials = [
-  { name: 'Ravi Kumar',    role: 'Business Owner',        text: 'Got ₹50,000 cash from my credit card in just 10 minutes! MoneySpot is a lifesaver.', rating: 5, avatar: 'https://ui-avatars.com/api/?name=Ravi+Kumar&background=402070&color=fff&size=80&bold=true' },
-  { name: 'Priya Sharma',  role: 'Salaried Professional', text: 'Paid my credit card bill instantly. No more late fees. Highly recommend!', rating: 5, avatar: 'https://ui-avatars.com/api/?name=Priya+Sharma&background=c02040&color=fff&size=80&bold=true' },
-  { name: 'Mohammed Ali',  role: 'Freelancer',            text: 'DMT service is super fast. Sent money to my family at midnight — worked perfectly!', rating: 5, avatar: 'https://ui-avatars.com/api/?name=Mohammed+Ali&background=1a365d&color=fff&size=80&bold=true' },
-  { name: 'Sunita Reddy',  role: 'Homemaker',             text: 'Aadhaar withdrawal saved me when I forgot my ATM card. Amazing service!', rating: 5, avatar: 'https://ui-avatars.com/api/?name=Sunita+Reddy&background=065f46&color=fff&size=80&bold=true' },
+  { name: 'Ravi Kumar', role: 'Business Owner', text: 'Got ₹50,000 cash from my credit card in just 10 minutes! MoneySpot is a lifesaver.', rating: 5, avatar: 'https://ui-avatars.com/api/?name=Ravi+Kumar&background=402070&color=fff&size=80&bold=true' },
+  { name: 'Priya Sharma', role: 'Salaried Professional', text: 'Paid my credit card bill instantly. No more late fees. Highly recommend!', rating: 5, avatar: 'https://ui-avatars.com/api/?name=Priya+Sharma&background=c02040&color=fff&size=80&bold=true' },
+  { name: 'Mohammed Ali', role: 'Freelancer', text: 'DMT service is super fast. Sent money to my family at midnight — worked perfectly!', rating: 5, avatar: 'https://ui-avatars.com/api/?name=Mohammed+Ali&background=1a365d&color=fff&size=80&bold=true' },
+  { name: 'Sunita Reddy', role: 'Homemaker', text: 'Aadhaar withdrawal saved me when I forgot my ATM card. Amazing service!', rating: 5, avatar: 'https://ui-avatars.com/api/?name=Sunita+Reddy&background=065f46&color=fff&size=80&bold=true' },
 ]
 
 const googleReviews = [
-  { name: 'Arjun Mehta',     rating: 5, time: '2 weeks ago',  text: 'Excellent service! Got instant cash on my credit card within minutes. The staff was very professional and the process was smooth. Highly recommended!', avatar: 'https://ui-avatars.com/api/?name=Arjun+Mehta&background=4285F4&color=fff&size=80&bold=true' },
-  { name: 'Deepa Nair',      rating: 5, time: '1 month ago',  text: 'Best fintech service in the area. Paid my HDFC credit card bill instantly. Zero hidden charges. Will definitely use again!', avatar: 'https://ui-avatars.com/api/?name=Deepa+Nair&background=EA4335&color=fff&size=80&bold=true' },
-  { name: 'Suresh Babu',     rating: 5, time: '3 weeks ago',  text: 'MoneySpot helped me with a personal loan quickly. Minimal documentation and fast disbursal. Great team!', avatar: 'https://ui-avatars.com/api/?name=Suresh+Babu&background=34A853&color=fff&size=80&bold=true' },
-  { name: 'Kavitha Rao',     rating: 5, time: '2 months ago', text: 'Used Aadhaar withdrawal service when I was in an emergency. Super fast and secure. Thank you MoneySpot!', avatar: 'https://ui-avatars.com/api/?name=Kavitha+Rao&background=FBBC05&color=000&size=80&bold=true' },
-  { name: 'Rahul Verma',     rating: 5, time: '1 week ago',   text: 'DMT transfer was done in seconds. 24/7 availability is a huge plus. Best money transfer service I have used.', avatar: 'https://ui-avatars.com/api/?name=Rahul+Verma&background=402070&color=fff&size=80&bold=true' },
-  { name: 'Anitha Krishnan', rating: 4, time: '5 weeks ago',  text: 'Very reliable service for credit card bill payments. Quick confirmation and digital receipt. Would recommend to everyone.', avatar: 'https://ui-avatars.com/api/?name=Anitha+Krishnan&background=c02040&color=fff&size=80&bold=true' },
+  { name: 'Arjun Mehta', rating: 5, time: '2 weeks ago', text: 'Excellent service! Got instant cash on my credit card within minutes. The staff was very professional and the process was smooth. Highly recommended!', avatar: 'https://ui-avatars.com/api/?name=Arjun+Mehta&background=4285F4&color=fff&size=80&bold=true' },
+  { name: 'Deepa Nair', rating: 5, time: '1 month ago', text: 'Best fintech service in the area. Paid my HDFC credit card bill instantly. Zero hidden charges. Will definitely use again!', avatar: 'https://ui-avatars.com/api/?name=Deepa+Nair&background=EA4335&color=fff&size=80&bold=true' },
+  { name: 'Suresh Babu', rating: 5, time: '3 weeks ago', text: 'MoneySpot helped me with a personal loan quickly. Minimal documentation and fast disbursal. Great team!', avatar: 'https://ui-avatars.com/api/?name=Suresh+Babu&background=34A853&color=fff&size=80&bold=true' },
+  { name: 'Kavitha Rao', rating: 5, time: '2 months ago', text: 'Used Aadhaar withdrawal service when I was in an emergency. Super fast and secure. Thank you MoneySpot!', avatar: 'https://ui-avatars.com/api/?name=Kavitha+Rao&background=FBBC05&color=000&size=80&bold=true' },
+  { name: 'Rahul Verma', rating: 5, time: '1 week ago', text: 'DMT transfer was done in seconds. 24/7 availability is a huge plus. Best money transfer service I have used.', avatar: 'https://ui-avatars.com/api/?name=Rahul+Verma&background=402070&color=fff&size=80&bold=true' },
+  { name: 'Anitha Krishnan', rating: 4, time: '5 weeks ago', text: 'Very reliable service for credit card bill payments. Quick confirmation and digital receipt. Would recommend to everyone.', avatar: 'https://ui-avatars.com/api/?name=Anitha+Krishnan&background=c02040&color=fff&size=80&bold=true' },
 ]
 
 function Counter({ value, prefix = '', suffix = '' }) {
@@ -491,7 +491,7 @@ export default function Home() {
               <div className="hero-feature-item">
                 <div className="hero-feature-icon"><FaUsers size={16} /></div>
                 <div className="hero-feature-text">
-                  <strong>10,000+ Customers</strong>
+                  <strong>15,000+ Customers</strong>
                   <span>Trusted across India</span>
                 </div>
               </div>
@@ -524,15 +524,15 @@ export default function Home() {
               {/* Service pills grid */}
               <div className="hbc-services">
                 {[
-                  { Icon: FaCreditCard,   label: 'Spot Cash',       color: '#2b77e6' },
-                  { Icon: FaBolt,         label: 'Bill Payment',    color: '#10b981' },
-                  { Icon: FaExchangeAlt,  label: 'Money Transfer',  color: '#8b5cf6' },
-                  { Icon: FaMoneyBillWave,label: 'Personal Loans',  color: '#7c3aed' },
-                  { Icon: FaBuilding,     label: 'Business Loans',  color: '#d97706' },
-                  { Icon: FaShieldAlt,    label: 'Insurance',       color: '#10b981' },
-                  { Icon: FaChartBar,     label: 'CIBIL Score',     color: '#f43f5e' },
-                  { Icon: FaFingerprint,  label: 'Aadhaar Cash',    color: '#f59e0b' },
-                  { Icon: FaUniversity,   label: 'Cash Deposit',    color: '#2b77e6' },
+                  { Icon: FaCreditCard, label: 'Spot Cash', color: '#2b77e6' },
+                  { Icon: FaBolt, label: 'Bill Payment', color: '#10b981' },
+                  { Icon: FaExchangeAlt, label: 'Money Transfer', color: '#8b5cf6' },
+                  { Icon: FaMoneyBillWave, label: 'Personal Loans', color: '#7c3aed' },
+                  { Icon: FaBuilding, label: 'Business Loans', color: '#d97706' },
+                  { Icon: FaShieldAlt, label: 'Insurance', color: '#10b981' },
+                  { Icon: FaChartBar, label: 'CIBIL Score', color: '#f43f5e' },
+                  { Icon: FaFingerprint, label: 'Aadhaar Cash', color: '#f59e0b' },
+                  { Icon: FaUniversity, label: 'Cash Deposit', color: '#2b77e6' },
                 ].map(({ Icon, label, color }) => (
                   <div className="hbc-svc" key={label} style={{ '--svc-color': color }}>
                     <div className="hbc-svc-icon"><Icon size={13} /></div>
@@ -620,9 +620,10 @@ export default function Home() {
                     padding: p.img.includes('unsplash') ? 0 : '28px',
                   }}
                 />
-                <div style={{ ...S.imgOverlay, background: rev
-                  ? 'linear-gradient(to left, rgba(12,6,32,0.1) 0%, transparent 40%, rgba(12,6,32,0.45) 100%)'
-                  : 'linear-gradient(to right, rgba(12,6,32,0.1) 0%, transparent 40%, rgba(12,6,32,0.45) 100%)'
+                <div style={{
+                  ...S.imgOverlay, background: rev
+                    ? 'linear-gradient(to left, rgba(12,6,32,0.1) 0%, transparent 40%, rgba(12,6,32,0.45) 100%)'
+                    : 'linear-gradient(to right, rgba(12,6,32,0.1) 0%, transparent 40%, rgba(12,6,32,0.45) 100%)'
                 }} />
                 <span style={{ ...S.cardNum, [rev ? 'left' : 'right']: 28 }}>
                   {String(i + 1).padStart(2, '0')}
@@ -630,8 +631,9 @@ export default function Home() {
               </div>
 
               {/* body */}
-              <div style={{ ...S.body, order: rev ? 1 : 2,
-                borderLeft:  rev ? 'none' : '1px solid rgba(255,255,255,0.07)',
+              <div style={{
+                ...S.body, order: rev ? 1 : 2,
+                borderLeft: rev ? 'none' : '1px solid rgba(255,255,255,0.07)',
                 borderRight: rev ? '1px solid rgba(255,255,255,0.07)' : 'none',
               }}>
                 <p style={S.tagline}>{p.tagline}</p>
@@ -803,7 +805,7 @@ export default function Home() {
         </div>
         <div className="cta-content">
           <h2>Ready to Get Started?</h2>
-          <p>Join 10,000+ satisfied customers. Fast, secure, and always available.</p>
+          <p>Join 15,000+ satisfied customers. Fast, secure, and always available.</p>
           <div className="cta-btns">
             <Link to="/login/customer" className="btn-cta-primary">Get Started Now</Link>
             <Link to="/contact" className="btn-cta-outline">Talk to Us</Link>

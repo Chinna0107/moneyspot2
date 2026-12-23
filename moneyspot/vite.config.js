@@ -20,6 +20,15 @@ export default defineConfig(({ mode }) => {
       proxy: {
         '/api':       { target: backendUrl, changeOrigin: true },
         '/auth':      { target: backendUrl, changeOrigin: true },
+        '/accountant': {
+          target: backendUrl,
+          changeOrigin: true,
+          bypass(req) {
+            if (req.headers.accept && req.headers.accept.includes('text/html')) {
+              return '/index.html'
+            }
+          }
+        },
         '/dashboard': {
           target: backendUrl,
           changeOrigin: true,

@@ -14,9 +14,9 @@ import './About.css'
 gsap.registerPlugin(ScrollTrigger)
 
 const highlights = [
-  { value: '10,000+', label: 'Happy Customers' },
+  { value: '15,000+', label: 'Happy Customers' },
   { value: '120+',    label: 'Bank & NBFC Partners' },
-  { value: '₹50Cr+',  label: 'Transactions Processed' },
+  { value: '₹150Cr+',  label: 'Transactions Processed' },
   { value: '24/7',    label: 'Customer Support' },
 ]
 
@@ -192,7 +192,7 @@ export default function About() {
         <div className="about-cta-glow" />
         <div className="about-cta-inner">
           <h2>Ready to Experience the Difference?</h2>
-          <p>Join 10,000+ satisfied customers who trust MoneySpot for their financial needs.</p>
+          <p>Join 15,000+ satisfied customers who trust MoneySpot for their financial needs.</p>
           <div className="about-cta-btns">
             <Link to="/contact" className="btn-about-primary">Get in Touch <FaArrowRight size={13} /></Link>
             <Link to="/what-we-do" className="btn-about-outline">Explore Services <FaArrowRight size={13} /></Link>

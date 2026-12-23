@@ -1,6 +1,19 @@
 import React from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
-import { SuperAdminRoute, AdminRoute, EmployeeRoute } from './components/ProtectedRoute';
+import { SuperAdminRoute, AdminRoute, EmployeeRoute, AccountantRoute } from './components/ProtectedRoute';
+
+// Accountant Pages
+import LoginAccountant from './pages/LoginAccountant';
+import AccountantDashboard from './pages/accountant/AccountantDashboard';
+import AccountantTransactions from './pages/accountant/AccountantTransactions';
+import AccountantBalances from './pages/accountant/AccountantBalances';
+import AccountantReports from './pages/accountant/AccountantReports';
+import AccountantCoins from './pages/accountant/AccountantCoins';
+import AccountantSidebar from './components/accountant/AccountantSidebar';
+import AccountantsData from './pages/superadmin/AccountantsData';
+import AccountantVerificationReports from './pages/shared/AccountantVerificationReports';
+import SuperAdminSidebar from './components/superadmin/Sidebar';
+import AdminSidebarComp from './components/admin/AdminSidebar';
 
 // SuperAdmin Pages
 import SuperAdminDashboard from './pages/superadmin/Dashboard';
@@ -70,6 +83,8 @@ export default function AppRoutes() {
       <Route path="/superadmin/dashboard"  element={<SuperAdminRoute><SuperAdminDashboard /></SuperAdminRoute>} />
       <Route path="/superadmin/admins"     element={<SuperAdminRoute><AdminsData /></SuperAdminRoute>} />
       <Route path="/superadmin/employees"  element={<SuperAdminRoute><EmployeesData /></SuperAdminRoute>} />
+      <Route path="/superadmin/accountants" element={<SuperAdminRoute><AccountantsData /></SuperAdminRoute>} />
+      <Route path="/superadmin/accountant-reports" element={<SuperAdminRoute><AccountantVerificationReports Sidebar={SuperAdminSidebar} /></SuperAdminRoute>} />
       <Route path="/superadmin/attendance" element={<SuperAdminRoute><AttendanceData /></SuperAdminRoute>} />
       <Route path="/superadmin/services"   element={<SuperAdminRoute><ServicesData /></SuperAdminRoute>} />
       <Route path="/superadmin/insights"   element={<SuperAdminRoute><Insights /></SuperAdminRoute>} />
@@ -100,6 +115,7 @@ export default function AppRoutes() {
       <Route path="/admin/finance/profit"      element={<AdminRoute><Profit /></AdminRoute>} />
       <Route path="/admin/customers"       element={<AdminRoute><AdminCustomers /></AdminRoute>} />
       <Route path="/admin/reports"         element={<AdminRoute><AdminReports /></AdminRoute>} />
+      <Route path="/admin/accountant-reports" element={<AdminRoute><AccountantVerificationReports Sidebar={AdminSidebarComp} /></AdminRoute>} />
       <Route path="/admin/security"        element={<AdminRoute><AdminSecurity /></AdminRoute>} />
       <Route path="/admin/config"          element={<AdminRoute><AdminConfig /></AdminRoute>} />
       <Route path="/admin/create-employee" element={<AdminRoute><CreateEmployee /></AdminRoute>} />
@@ -128,6 +144,16 @@ export default function AppRoutes() {
         </EmployeeRoute>
       } />
       <Route path="/admin/profile"          element={<AdminRoute><Profile Sidebar={AdminSidebar} isAdmin={true} /></AdminRoute>} />
+
+      <Route path="/login/accountant" element={<LoginAccountant />} />
+      <Route path="/accountant/dashboard" element={<AccountantRoute><AccountantDashboard /></AccountantRoute>} />
+      <Route path="/accountant/pending" element={<AccountantRoute><AccountantTransactions status="pending" title="Pending Verifications" /></AccountantRoute>} />
+      <Route path="/accountant/verified" element={<AccountantRoute><AccountantTransactions status="verified" title="Verified Transactions" /></AccountantRoute>} />
+      <Route path="/accountant/missed" element={<AccountantRoute><AccountantTransactions status="missed" title="Missed Transactions" /></AccountantRoute>} />
+      <Route path="/accountant/balances" element={<AccountantRoute><AccountantBalances /></AccountantRoute>} />
+      <Route path="/accountant/reports" element={<AccountantRoute><AccountantReports /></AccountantRoute>} />
+      <Route path="/accountant/coins" element={<AccountantRoute><AccountantCoins /></AccountantRoute>} />
+      <Route path="/accountant/profile" element={<AccountantRoute><Profile Sidebar={AccountantSidebar} /></AccountantRoute>} />
 
       <Route path="*" element={<Navigate to="/login/superadmin" replace />} />
     </Routes>
